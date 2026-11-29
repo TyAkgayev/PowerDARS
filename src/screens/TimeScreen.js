@@ -5,6 +5,32 @@ import { collection, onSnapshot, doc, updateDoc, serverTimestamp } from 'firebas
 import { db } from '../config/firebase';
 import { useAuth } from '../context/AuthContext';
 import { enablePushNotifications, checkPushNotificationsEnabled } from '../utils/pushNotifications';
+
+const getCreatedAt = alert => alert.createdAt?.toMillis?.() || 0;
+
+function formatCountdown(deadline, now) {
+  if (!deadline || !/^\d{4}-\d{2}-\d{2}$/.test(deadline)) return 'Deadline needs review';
+  const [year, month, day] = deadline.split('-').map(Number);
+  const deadlineStart = new Date(year, month - 1, day);
+  if (deadlineStart.getFullYear() !== year || deadlineStart.getMonth() !== month - 1 || deadlineStart.getDate() !== day) {
+    return 'Deadline needs review';
+  }
+
+  const nextDay = new Date(year, month - 1, day + 1);
+  const isDueToday = now >= deadlineStart && now < nextDay;
+  const target = now < deadlineStart ? deadlineStart : nextDay;
+  const diff = Math.abs(target.getTime() - now.getTime());
+  const totalMinutes = Math.ceil(diff / 60000);
+  const days = Math.floor(totalMinutes / (24 * 60));
+  const hours = Math.floor((totalMinutes % (24 * 60)) / 60);
+  const minutes = totalMinutes % 60;
+  const duration = days ? `${days}d ${hours}h` : hours ? `${hours}h ${minutes}m` : `${minutes}m`;
+
+  if (isDueToday) return `Due today · ${duration} left`;
+  if (now < deadlineStart) return `In ${duration}`;
+  return `Overdue · ${duration}`;
+}
+
 export default function TimeScreen() {
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
@@ -15,6 +41,13 @@ export default function TimeScreen() {
   const [pushBusy, setPushBusy] = useState(false);
   const [actionError, setActionError] = useState(null);
   const [resolving, setResolving] = useState(null);
+  const [expandedAlertId, setExpandedAlertId] = useState(null);
+  const [now, setNow] = useState(() => new Date());
+
+  useEffect(() => {
+    const timer = setInterval(() => setNow(new Date()), 30000);
+    return () => clearInterval(timer);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -55,12 +88,9 @@ export default function TimeScreen() {
     setLinkError(null);
     if (!uid) return;
     return onSnapshot(collection(db, 'users', uid, 'timeSensitiveAlerts'), snapshot => {
-      const priority = { critical: 0, high: 1, normal: 2, low: 3 };
       const alerts = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }))
         .filter(alert => alert.status === 'open')
-        .sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999')
-          || (priority[a.priority] ?? 2) - (priority[b.priority] ?? 2)
-          || (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+        .sort((a, b) => getCreatedAt(b) - getCreatedAt(a));
       setFeed({ uid, alerts, loading: false, error: null });
     }, () => setFeed({ uid, alerts: [], loading: false, error: 'Unable to load alerts. Please reopen Time to try again.' }));
   }, [uid]);
@@ -110,23 +140,39 @@ export default function TimeScreen() {
           {linkError && <Text accessibilityRole="alert" style={styles.error}>{linkError}</Text>}
           {current.alerts.map(alert => (
             <View key={alert.id} style={styles.alertCard}>
-              <View style={styles.alertMeta}>
-                <Text style={[styles.priority, ['high', 'critical'].includes(alert.priority) && styles.urgent]}>
-                  {alert.priority || 'normal'}
-                </Text>
-                <Text style={styles.source}>{alert.category || alert.source}</Text>
-              </View>
-              <Text accessibilityRole="header" style={styles.alertTitle}>{alert.title}</Text>
-              <Text style={styles.summary}>{alert.summary}</Text>
-              <Text style={styles.deadline}>{alert.deadline ? `Deadline · ${alert.deadline}` : 'Deadline needs review'}</Text>
-              {!!alert.excerpt && <Text style={styles.excerpt}>{alert.excerpt}</Text>}
-              <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Mark ${alert.title} resolved`} disabled={resolving !== null} onPress={() => resolveAlert(alert.id)} style={styles.sourceButton}>
-                <Text style={styles.sourceButtonText}>{resolving === alert.id ? 'Resolving…' : 'Mark resolved'}</Text>
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityState={{ expanded: expandedAlertId === alert.id }}
+                accessibilityLabel={`${expandedAlertId === alert.id ? 'Collapse' : 'Expand'} alert: ${alert.title}`}
+                onPress={() => setExpandedAlertId(currentId => currentId === alert.id ? null : alert.id)}
+                style={styles.alertToggle}
+              >
+                <View style={styles.alertRowTop}>
+                  <View style={styles.alertMeta}>
+                    <Text style={[styles.priority, ['high', 'critical'].includes(alert.priority) && styles.urgent]}>
+                      {alert.priority || 'normal'}
+                    </Text>
+                    <Text style={styles.source}>{alert.category || alert.source}</Text>
+                  </View>
+                  <Text style={styles.expandIndicator}>{expandedAlertId === alert.id ? '−' : '+'}</Text>
+                </View>
+                <Text accessibilityRole="header" style={styles.alertTitle}>{alert.title}</Text>
+                <Text style={styles.deadline}>{formatCountdown(alert.deadline, now)}</Text>
               </TouchableOpacity>
-              {!!alert.sourceUrl && (
-                <TouchableOpacity accessibilityRole="link" accessibilityLabel={`View source for ${alert.title}`} onPress={() => openSource(alert.sourceUrl)} style={styles.sourceButton}>
-                  <Text style={styles.sourceButtonText}>View source ↗</Text>
-                </TouchableOpacity>
+              {expandedAlertId === alert.id && (
+                <View style={styles.alertDetails}>
+                  {!!alert.summary && <Text style={styles.summary}>{alert.summary}</Text>}
+                  <Text style={styles.detailDeadline}>{alert.deadline ? `Deadline · ${alert.deadline}` : 'Deadline needs review'}</Text>
+                  {!!alert.excerpt && <Text style={styles.excerpt}>{alert.excerpt}</Text>}
+                  <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Mark ${alert.title} resolved`} disabled={resolving !== null} onPress={() => resolveAlert(alert.id)} style={styles.sourceButton}>
+                    <Text style={styles.sourceButtonText}>{resolving === alert.id ? 'Resolving…' : 'Mark resolved'}</Text>
+                  </TouchableOpacity>
+                  {!!alert.sourceUrl && (
+                    <TouchableOpacity accessibilityRole="link" accessibilityLabel={`View source for ${alert.title}`} onPress={() => openSource(alert.sourceUrl)} style={styles.sourceButton}>
+                      <Text style={styles.sourceButtonText}>View source ↗</Text>
+                    </TouchableOpacity>
+                  )}
+                </View>
               )}
             </View>
           ))}
@@ -153,14 +199,19 @@ const styles = StyleSheet.create({
   notificationText: { fontSize: 13, lineHeight: 20, color: '#6B7280', marginTop: 4 },
   enableButton: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: '#EEF2FF', borderRadius: 8 },
   alertList: { gap: 16 },
-  alertCard: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: '#E5E7EB', padding: 22 },
-  alertMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 12 },
+  alertCard: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: '#E5E7EB', padding: 18 },
+  alertToggle: { minHeight: 72 },
+  alertRowTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  alertMeta: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, alignItems: 'center', marginBottom: 10, flex: 1 },
+  expandIndicator: { color: '#6B7280', fontSize: 22, fontWeight: '500', paddingLeft: 12 },
+  alertDetails: { borderTopWidth: 1, borderTopColor: '#E5E7EB', marginTop: 14, paddingTop: 2 },
   priority: { fontSize: 12, fontWeight: '700', textTransform: 'uppercase', color: '#4361EE', backgroundColor: '#EEF2FF', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 6 },
   urgent: { color: '#B91C1C', backgroundColor: '#FEF2F2' },
   source: { fontSize: 12, color: '#6B7280', flexShrink: 1 },
   alertTitle: { fontSize: 19, fontWeight: '700', color: '#1F2937' },
   summary: { fontSize: 15, lineHeight: 23, color: '#4B5563', marginTop: 8 },
-  deadline: { fontSize: 14, fontWeight: '600', color: '#4361EE', marginTop: 16 },
+  deadline: { fontSize: 14, fontWeight: '700', color: '#4361EE', marginTop: 8 },
+  detailDeadline: { fontSize: 13, fontWeight: '600', color: '#6B7280', marginTop: 12 },
   excerpt: { fontSize: 13, lineHeight: 20, color: '#6B7280', marginTop: 14, borderLeftWidth: 3, borderLeftColor: '#E5E7EB', paddingLeft: 12 },
   sourceButton: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', marginTop: 8 },
   sourceButtonText: { color: '#4361EE', fontWeight: '600', fontSize: 14 },
