@@ -17,7 +17,9 @@ firebase.initializeApp({
 const messaging = firebase.messaging();
 
 messaging.onBackgroundMessage((payload) => {
-  const { title, body } = payload.notification || {};
+  // FCM displays notification payloads automatically in the background.
+  if (payload.notification) return;
+  const { title, body } = payload.data || {};
   self.registration.showNotification(title || 'PowerSync', {
     body: body || '',
     icon: '/favicon.ico',

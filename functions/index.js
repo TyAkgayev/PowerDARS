@@ -427,3 +427,8 @@ exports.sendCardPaymentReminders = cardPaymentReminders.sendCardPaymentReminders
 
 const dailyBrief = require('./notifications/dailyBrief');
 exports.sendDailyBrief = dailyBrief.sendDailyBrief;
+
+// Persistent alerts from email filters and other external sources.
+exports.ingestTimeSensitiveAlert = require('./agents/timeSensitiveAlertIngest').ingestTimeSensitiveAlert;
+exports.sendTimeSensitiveAlertReminders = require('./notifications/timeSensitiveAlertReminders').sendTimeSensitiveAlertReminders;
+exports.ingestNYCHHCWorkSchedule = require('./agents/nychhcWorkScheduleIngest').ingestNYCHHCWorkSchedule;

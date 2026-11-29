@@ -22,16 +22,24 @@ function daysUntil(dateStr) {
 
 async function sendToUserTokens(uid, notification) {
   const tokensSnap = await db.collection('users').doc(uid).collection('pushTokens').get();
-  if (tokensSnap.empty) return;
+  if (tokensSnap.empty) return { successCount: 0, failureCount: 0 };
 
-  const tokens = tokensSnap.docs.map((d) => d.id);
-  const resp = await admin.messaging().sendEachForMulticast({ tokens, notification });
-
-  resp.responses.forEach((r, i) => {
-    if (!r.success && UNREGISTERED_TOKEN_ERRORS.has(r.error?.code)) {
-      tokensSnap.docs[i].ref.delete().catch(() => {});
-    }
-  });
+  let successCount = 0;
+  let failureCount = 0;
+  // FCM accepts up to 500 tokens per multicast.
+  for (let offset = 0; offset < tokensSnap.docs.length; offset += 500) {
+    const docs = tokensSnap.docs.slice(offset, offset + 500);
+    const resp = await admin.messaging().sendEachForMulticast({ tokens: docs.map(d => d.id), notification });
+    successCount += resp.successCount;
+    failureCount += resp.failureCount;
+    await Promise.all(resp.responses.map((r, i) => {
+      if (!r.success && UNREGISTERED_TOKEN_ERRORS.has(r.error?.code)) {
+        return docs[i].ref.delete().catch(() => {});
+      }
+      return null;
+    }));
+  }
+  return { successCount, failureCount };
 }
 
 module.exports = { daysUntil, sendToUserTokens };

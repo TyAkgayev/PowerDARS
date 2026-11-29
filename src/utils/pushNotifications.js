@@ -19,13 +19,13 @@ function assertWebPushSupported() {
   }
 }
 
-// Registers this browser for court-hearing reminder pushes and saves the
+// Registers this browser for app reminder pushes and saves the
 // resulting device token under users/{uid}/pushTokens so the scheduled
 // reminder job (functions/notifications/courtReminders.js) can target it.
 // `promptPermission: true` (the default) shows the OS permission prompt if
 // needed — pass false to only proceed when permission is already granted,
 // used for the silent on-load check so refreshing doesn't need a re-click.
-async function registerForCourtReminders({ promptPermission } = { promptPermission: true }) {
+async function registerForPushNotifications({ promptPermission } = { promptPermission: true }) {
   assertWebPushSupported();
 
   const { getMessaging, getToken, isSupported } = await import('firebase/messaging');
@@ -62,25 +62,31 @@ async function registerForCourtReminders({ promptPermission } = { promptPermissi
   return token;
 }
 
-export async function enableCourtReminders() {
-  return registerForCourtReminders({ promptPermission: true });
+export async function enablePushNotifications() {
+  return registerForPushNotifications({ promptPermission: true });
 }
 
 // Called on load: if the browser already has notification permission granted
 // from a previous visit, silently re-registers (no prompt, no error thrown)
 // so the UI can show "enabled" instead of resetting to "Enable Court
 // Reminders" on every refresh. Returns true if reminders are active.
-export async function checkCourtRemindersEnabled() {
+export async function checkPushNotificationsEnabled() {
   try {
     if (Platform.OS !== 'web') return false;
     if (typeof window === 'undefined' || !('Notification' in window)) return false;
     if (Notification.permission !== 'granted') return false;
-    const token = await registerForCourtReminders({ promptPermission: false });
+    const token = await registerForPushNotifications({ promptPermission: false });
     return !!token;
   } catch {
     return false;
   }
 }
+
+// Preserve the existing Car screen API; all reminders share device tokens.
+export const enableCourtReminders = enablePushNotifications;
+export const checkCourtRemindersEnabled = checkPushNotificationsEnabled;
+
+let foregroundListenerPromise = null;
 
 // FCM only invokes the service worker's background handler when the tab
 // isn't focused — a foreground tab needs its own listener or messages just
@@ -93,15 +99,28 @@ export async function listenForForegroundMessages() {
   if (typeof window === 'undefined' || !('Notification' in window)) return;
   if (Notification.permission !== 'granted') return;
 
-  try {
-    const { getMessaging, onMessage, isSupported } = await import('firebase/messaging');
-    if (!(await isSupported())) return;
-    const messaging = getMessaging(firebaseApp);
-    onMessage(messaging, (payload) => {
-      const { title, body } = payload.notification || {};
-      new Notification(title || 'PowerSync', { body: body || '', icon: '/favicon.ico' });
-    });
-  } catch {
-    // Best-effort — a missing foreground listener shouldn't break the app.
-  }
+  if (foregroundListenerPromise) return foregroundListenerPromise;
+  foregroundListenerPromise = (async () => {
+    try {
+      const { getMessaging, onMessage, isSupported } = await import('firebase/messaging');
+      if (!(await isSupported())) return;
+      const messaging = getMessaging(firebaseApp);
+      onMessage(messaging, async payload => {
+        const { title, body } = payload.notification || {};
+        try {
+          const registration = await navigator.serviceWorker.getRegistration();
+          if (registration) {
+            await registration.showNotification(title || 'PowerSync', { body: body || '', icon: '/favicon.ico' });
+          } else {
+            new Notification(title || 'PowerSync', { body: body || '', icon: '/favicon.ico' });
+          }
+        } catch {
+          // A browser notification failure must not break the running app.
+        }
+      });
+    } catch {
+      foregroundListenerPromise = null;
+    }
+  })();
+  return foregroundListenerPromise;
 }
