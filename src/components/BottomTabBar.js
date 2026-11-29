@@ -1,25 +1,47 @@
-import React from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Platform } from 'react-native';
+import React, { useEffect, useRef, useState } from 'react';
+import { View, Text, TouchableOpacity, StyleSheet, Platform, ScrollView } from 'react-native';
 
 const NAV = [
   { id: 'dashboard', label: 'Dash',     icon: '🏠' },
   { id: 'dar',       label: 'DAR',      icon: '📋' },
   { id: 'accounts',  label: 'Accounts', icon: '🏦' },
   { id: 'car',       label: 'Car',      icon: '🚗' },
-  { id: 'rn',        label: 'RN',       icon: '🏥' },
+  { id: 'time',      label: 'Time',     icon: '⏳' },
   { id: 'work',      label: 'Work',     icon: '💼' },
   { id: 'spending',  label: 'Spend',    icon: '💳' },
   { id: 'agents',    label: 'Agents',   icon: '🤖' },
+  { id: 'rn',        label: 'RN',       icon: '🏥' },
 ];
 
 export default function BottomTabBar({ currentScreen, onNavigate }) {
+  const scrollRef = useRef(null);
+  const [barWidth, setBarWidth] = useState(0);
+
+  useEffect(() => {
+    if (!barWidth) return;
+    const index = NAV.findIndex(item => item.id === currentScreen);
+    if (index >= 0) {
+      scrollRef.current?.scrollTo({ x: Math.max(0, index * 72 - (barWidth - 72) / 2), animated: true });
+    }
+  }, [currentScreen, barWidth]);
+
   return (
-    <View style={styles.bar}>
+    <View style={styles.bar} onLayout={event => setBarWidth(event.nativeEvent.layout.width)}>
+      <ScrollView
+        ref={scrollRef}
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.scroll}
+        contentContainerStyle={styles.tabs}
+      >
       {NAV.map(item => {
         const active = currentScreen === item.id;
         return (
           <TouchableOpacity
             key={item.id}
+            accessibilityRole="tab"
+            accessibilityLabel={item.label}
+            accessibilityState={{ selected: active }}
             style={styles.tab}
             onPress={() => onNavigate(item.id)}
             activeOpacity={0.7}
@@ -30,17 +52,17 @@ export default function BottomTabBar({ currentScreen, onNavigate }) {
           </TouchableOpacity>
         );
       })}
+      </ScrollView>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   bar: {
-    flexDirection: 'row',
+    flexShrink: 0,
     backgroundColor: '#FFFFFF',
     borderTopWidth: 1,
     borderTopColor: '#E5E7EB',
-    paddingTop: 10,
     paddingBottom: Platform.OS === 'ios' ? 28 : 12,
     shadowColor: '#000',
     shadowOffset: { width: 0, height: -2 },
@@ -48,8 +70,11 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     elevation: 10,
   },
+  scroll: { flexGrow: 0 },
+  tabs: { paddingTop: 10, minWidth: '100%' },
   tab: {
-    flex: 1,
+    width: 72,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 3,

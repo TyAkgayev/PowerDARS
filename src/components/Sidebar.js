@@ -9,10 +9,11 @@ const NAV = [
   { id: 'dar',       label: 'DAR',       icon: '📋' },
   { id: 'accounts',  label: 'Accounts',  icon: '🏦' },
   { id: 'car',       label: 'Car',        icon: '🚗' },
-  { id: 'rn',        label: 'RN License', icon: '🏥' },
+  { id: 'time',      label: 'Time',     icon: '⏳' },
   { id: 'work',      label: 'Work',       icon: '💼' },
   { id: 'spending',  label: 'Spending',   icon: '💳' },
   { id: 'agents',    label: 'Agents',     icon: '🤖' },
+  { id: 'rn',        label: 'RN License', icon: '🏥' },
 ];
 
 const FALLBACK = { text: 'Small steps today create peace tomorrow.', author: null };

@@ -10,6 +10,7 @@ import DARScreen from './src/screens/DARScreen';
 import AccountsScreen from './src/screens/AccountsScreen';
 import CarScreen from './src/screens/CarScreen';
 import RNScreen from './src/screens/RNScreen';
+import TimeScreen from './src/screens/TimeScreen';
 import WorkScreen from './src/screens/WorkScreen';
 import SpendingScreen from './src/screens/SpendingScreen';
 import AgentsScreen from './src/screens/AgentsScreen';
@@ -55,6 +56,7 @@ function MainApp() {
       case 'accounts': return <AccountsScreen />;
       case 'car':      return <CarScreen />;
       case 'rn':       return <RNScreen />;
+      case 'time':     return <TimeScreen />;
       case 'work':     return <WorkScreen />;
       case 'spending': return <SpendingScreen />;
       case 'agents':   return <AgentsScreen />;
