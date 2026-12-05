@@ -2,8 +2,8 @@
 // every open ticket with a hearing date within REMINDER_WINDOW_DAYS (7),
 // sends a push to every device token the user has registered (see
 // src/utils/pushNotifications.js on the client, which writes to
-// users/{uid}/pushTokens). Not a browser-use agent — this just reads the
-// ticket data the DMV status agent already wrote to Firestore.
+// users/{uid}/pushTokens). It combines DMV-scraped tickets with persistent
+// email-ingested court tickets.
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { onRequest } = require('firebase-functions/v2/https');
 const cors = require('cors')({ origin: true });
@@ -20,9 +20,19 @@ exports.sendCourtReminders = onSchedule(
 
       for (const userDoc of usersSnap.docs) {
         const licenseSnap = await userDoc.ref.collection('licenseStatus').doc('latest').get();
-        if (!licenseSnap.exists) continue;
-
-        const tickets = licenseSnap.data().tickets || [];
+        const licenseData = licenseSnap.exists ? licenseSnap.data() : {};
+        const ingestedSnap = await userDoc.ref.collection('courtTickets').get();
+        const ticketsByKey = new Map();
+        [...(licenseData.tickets || []), ...ingestedSnap.docs
+          .map(doc => ({ ...doc.data(), id: doc.id }))
+          .filter(ticket => ticket.status !== 'resolved')]
+          .forEach(ticket => {
+            const key = ticket.ticketNumber
+              ? `ticket:${String(ticket.ticketNumber).toLowerCase()}`
+              : `${ticket.violationCharge || ticket.raw || 'ticket'}:${ticket.hearingDate || ''}`;
+            ticketsByKey.set(key, { ...(ticketsByKey.get(key) || {}), ...ticket });
+          });
+        const tickets = [...ticketsByKey.values()];
         const upcoming = tickets
           .map((t) => ({ ...t, daysAway: daysUntil(t.hearingDate) }))
           .filter((t) => t.daysAway !== null && t.daysAway >= 0 && t.daysAway <= REMINDER_WINDOW_DAYS)

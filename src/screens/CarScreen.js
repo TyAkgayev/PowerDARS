@@ -339,7 +339,7 @@ function useBotCheck(sources, checks) {
 // grace window, Cancelled = plan defaulted.
 const DOF_PLAN_COLORS = { OK: '#22C55E', Grace: '#F59E0B', Cancelled: '#EF4444' };
 
-function DMVStatusCard({ licenseCheck, insuranceCheck, dofCheck, leaseCheck, isMobile }) {
+function DMVStatusCard({ licenseCheck, courtTickets, insuranceCheck, dofCheck, leaseCheck, isMobile }) {
   const { checking, error: triggerError, trigger: handleCheck } = useBotCheck(
     CAR_CHECK_SOURCES, [licenseCheck, insuranceCheck, dofCheck, leaseCheck]
   );
@@ -356,8 +356,9 @@ function DMVStatusCard({ licenseCheck, insuranceCheck, dofCheck, leaseCheck, isM
   const regExp = licenseCheck?.registrationExpiration;
   const points = licenseCheck?.licensePoints;
   const hasChecked = !!licenseCheck?.checkedAt;
-  const ticketsCount = licenseCheck?.tickets?.length || 0;
-  const nextHearingDays = daysUntilNextHearing(licenseCheck?.tickets);
+  const courtRows = mergeCourtTickets(licenseCheck?.tickets, courtTickets);
+  const ticketsCount = courtRows.length;
+  const nextHearingDays = daysUntilNextHearing(courtRows);
   const hasAnyData = !!licenseStat || !!regStat || ticketsCount > 0;
 
   return (
@@ -428,7 +429,18 @@ function DMVStatusCard({ licenseCheck, insuranceCheck, dofCheck, leaseCheck, isM
 }
 
 // ─── Courts Card ─────────────────────────────────────────────────────────────
-function CourtsCard({ licenseCheck, isMobile }) {
+function mergeCourtTickets(dmvTickets = [], ingestedTickets = []) {
+  const merged = new Map();
+  [...(dmvTickets || []), ...(ingestedTickets || []).filter(ticket => ticket.status !== 'resolved')].forEach(ticket => {
+    const key = ticket.ticketNumber
+      ? `ticket:${String(ticket.ticketNumber).toLowerCase()}`
+      : `${ticket.violationCharge || ticket.raw || 'ticket'}:${ticket.hearingDate || ''}`;
+    merged.set(key, { ...(merged.get(key) || {}), ...ticket });
+  });
+  return [...merged.values()];
+}
+
+function CourtsCard({ licenseCheck, courtTickets, isMobile }) {
   const [notifyState, setNotifyState] = useState('idle'); // idle | loading | enabled | error
   const [notifyError, setNotifyError] = useState(null);
   const [testState, setTestState] = useState('idle'); // idle | loading | sent | error
@@ -477,7 +489,7 @@ function CourtsCard({ licenseCheck, isMobile }) {
     }
   }, []);
 
-  const rawTickets = licenseCheck?.tickets || [];
+  const rawTickets = mergeCourtTickets(licenseCheck?.tickets, courtTickets);
   const tickets = useMemo(() => {
     const hearingTime = (t) => {
       const ms = t.hearingDate ? new Date(t.hearingDate).getTime() : NaN;
@@ -666,7 +678,7 @@ const tt = StyleSheet.create({
 
 // ─── Main Screen ────────────────────────────────────────────────────────────
 export default function CarScreen() {
-  const { cars, addCar, updateCar, deleteCar, licenseCheck, insuranceCheck, dofCheck, leaseCheck } = useApp();
+  const { cars, addCar, updateCar, deleteCar, licenseCheck, courtTickets, insuranceCheck, dofCheck, leaseCheck } = useApp();
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
 
@@ -701,10 +713,10 @@ export default function CarScreen() {
       </View>
 
       {/* License Status */}
-      <DMVStatusCard licenseCheck={licenseCheck} insuranceCheck={insuranceCheck} dofCheck={dofCheck} leaseCheck={leaseCheck} isMobile={isMobile} />
+      <DMVStatusCard licenseCheck={licenseCheck} courtTickets={courtTickets} insuranceCheck={insuranceCheck} dofCheck={dofCheck} leaseCheck={leaseCheck} isMobile={isMobile} />
 
       {/* Courts */}
-      <CourtsCard licenseCheck={licenseCheck} isMobile={isMobile} />
+      <CourtsCard licenseCheck={licenseCheck} courtTickets={courtTickets} isMobile={isMobile} />
 
       {/* My Cars Header */}
       <View style={s.sectionHeader}>

@@ -432,3 +432,4 @@ exports.sendDailyBrief = dailyBrief.sendDailyBrief;
 exports.ingestTimeSensitiveAlert = require('./agents/timeSensitiveAlertIngest').ingestTimeSensitiveAlert;
 exports.sendTimeSensitiveAlertReminders = require('./notifications/timeSensitiveAlertReminders').sendTimeSensitiveAlertReminders;
 exports.ingestNYCHHCWorkSchedule = require('./agents/nychhcWorkScheduleIngest').ingestNYCHHCWorkSchedule;
+exports.ingestCourtTicket = require('./agents/courtTicketIngest').ingestCourtTicket;

@@ -54,6 +54,7 @@ export function AppProvider({ children }) {
   const userName = userNameOverride || deriveDefaultName(user);
   const [cars, setCars] = useState([]);
   const [licenseCheck, setLicenseCheck] = useState(EMPTY_LICENSE_CHECK);
+  const [courtTickets, setCourtTickets] = useState([]);
   const [insuranceCheck, setInsuranceCheck] = useState(EMPTY_INSURANCE_CHECK);
   const [dofCheck, setDofCheck] = useState(EMPTY_DOF_CHECK);
   const [leaseCheck, setLeaseCheck] = useState(EMPTY_LEASE_CHECK);
@@ -172,6 +173,16 @@ export function AppProvider({ children }) {
     const unsub = onSnapshot(uDoc('licenseStatus', 'latest'), (snap) => {
       setLicenseCheck(snap.exists() ? snap.data() : EMPTY_LICENSE_CHECK);
     });
+    return unsub;
+  }, [uid]);
+
+  // Court tickets ingested from email are kept separately so later DMV refreshes
+  // cannot erase them from the Courts card.
+  useEffect(() => {
+    if (!uid) return;
+    const unsub = onSnapshot(uCol('courtTickets'), (snap) => {
+      setCourtTickets(snap.docs.map(d => ({ id: d.id, ...d.data() })));
+    }, () => setCourtTickets([]));
     return unsub;
   }, [uid]);
 
@@ -442,6 +453,7 @@ export function AppProvider({ children }) {
       updateBankBalance,
       cars, addCar, updateCar, deleteCar,
       licenseCheck,
+      courtTickets,
       insuranceCheck,
       dofCheck,
       leaseCheck,
