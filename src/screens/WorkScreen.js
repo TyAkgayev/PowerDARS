@@ -75,10 +75,7 @@ function PhoneModal({ visible, currentPhone, onSave, onClose }) {
 // ─── Calendar Day Cell ───────────────────────────────────────────────────────
 function DayCell({ day, year, month, entry, activeShift, location, onPress, onDelete, isMobile, isToday, isPast }) {
   const shift = (!isPast && entry) ? getShiftById(entry.shift) : null;
-  const headNurseNameParts = entry?.headNurse?.trim().split(/\s+/).filter(Boolean) || [];
-  const headNurseInitials = headNurseNameParts.length > 1
-    ? [headNurseNameParts[0][0], headNurseNameParts[headNurseNameParts.length - 1][0]]
-    : headNurseNameParts.length === 1 ? [headNurseNameParts[0][0]] : [];
+  const headNurseInitials = entry?.headNurse?.split(',').map(name => name.trim()).filter(Boolean).slice(0, 2).map(name => name[0]) || [];
   const isEmpty = !shift;
   const isClickable = !!activeShift && !isPast;
 

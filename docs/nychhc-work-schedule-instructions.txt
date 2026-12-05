@@ -14,17 +14,17 @@ Request example (replace these with confirmed work dates; do not submit the exam
 
 Dates must be real calendar dates in YYYY-MM-DD format, using the work schedule's New York calendar dates. Establish the year and month from the schedule; if ambiguous, ask for clarification rather than guessing. Do not convert a calendar date through UTC or send timestamps. Send at most 100 dates per request; split larger schedules into batches.
 
-If the email identifies the Head Nurse for each shift, include a `Head Nurse` CSV field, with one name for every unique date, in the same order as the dates array. Example:
+If the email identifies one or two Head Nurses for these shifts, include a `Head Nurse` CSV field listing the names. The roster is associated with every date in the request. Example:
 {
-  "dates": ["2026-12-03", "2026-12-01"],
-  "Head Nurse": "Alex Kim, Jamie Lee"
+  "dates": ["2026-12-03"],
+  "Head Nurse": "Larrier, Damiliols"
 }
-This associates Alex Kim with December 3 and Jamie Lee with December 1, even though the app sorts dates for display. If one Head Nurse covers every date, send just that one name. Omit the field if the email does not provide the name; never guess. Names are displayed under their associated work date without a “Head Nurse” label.
+This displays L at the bottom left and D at the bottom right of the December 3 shift card. If the same roster applies to several dates, include all those dates in one request. If different dates have different rosters, send separate requests grouped by roster. A single name appears as one letter at the bottom left. Omit the field if the email does not provide the name; never guess.
 
 The endpoint automatically creates each new date with:
 - Shift: 7am-7pm
 - Location: Kings County
-- Optional Head Nurse name, when supplied
+- Optional roster of up to two Head Nurse names, when supplied
 
 These are saved to the same calendar collection already used by the Work tab. Existing dates are never erased, and their hours and location are not changed. Duplicate dates within a request are deduplicated. Resending the same schedule is safe: already-present dates are skipped unless the Head Nurse name for an endpoint-created entry changed. Cancellation emails and corrections to existing shifts need manual review; this endpoint cannot remove or replace a shift.
 

@@ -1,6 +1,7 @@
 const SHIFT = '7am-7pm';
 const LOCATION = 'Kings County';
 const MAX_DATES = 100;
+const MAX_HEAD_NURSES = 2;
 
 function fail(statusCode, message) {
   const error = new Error(message);
@@ -31,7 +32,6 @@ function parseDates(body) {
 
 function parseSchedule(body) {
   const dates = parseDates(body);
-  const orderedDates = [...new Set(body.dates)];
   const csv = body.headNurse ?? body['Head Nurse'];
   const headNurses = Object.fromEntries(dates.map(date => [date, null]));
 
@@ -40,18 +40,11 @@ function parseSchedule(body) {
     fail(400, 'Head Nurse must be a comma-separated string of names');
   }
   const names = csv.split(',').map(name => name.trim());
-  if (names.length > MAX_DATES || names.some(name => !name || name.length > 100)) {
+  if (names.length > MAX_HEAD_NURSES || names.some(name => !name || name.length > 100)) {
     fail(400, 'Head Nurse names must be nonempty and at most 100 characters each');
   }
-  if (names.length !== 1 && names.length !== orderedDates.length) {
-    fail(400, 'Send one Head Nurse name for all dates, or one name for each unique date in request order');
-  }
-
-  if (names.length === 1) {
-    dates.forEach(date => { headNurses[date] = names[0]; });
-  } else {
-    orderedDates.forEach((date, index) => { headNurses[date] = names[index]; });
-  }
+  const roster = names.join(', ');
+  dates.forEach(date => { headNurses[date] = roster; });
   return { dates, headNurses };
 }
 

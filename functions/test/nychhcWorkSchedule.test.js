@@ -22,24 +22,24 @@ test('rejects payload overrides and oversized date lists', () => {
   }
 });
 
-test('maps one head nurse to every date or CSV names to dates in request order', () => {
+test('applies one or two CSV head nurses to every date in the request', () => {
   assert.deepEqual(parseSchedule({ dates: ['2026-12-03', '2026-12-01'], headNurse: 'Alex Kim' }), {
     dates: ['2026-12-01', '2026-12-03'],
     headNurses: { '2026-12-01': 'Alex Kim', '2026-12-03': 'Alex Kim' },
   });
   assert.deepEqual(parseSchedule({ dates: ['2026-12-03', '2026-12-01'], 'Head Nurse': 'Alex Kim, Jamie Lee' }), {
     dates: ['2026-12-01', '2026-12-03'],
-    headNurses: { '2026-12-01': 'Jamie Lee', '2026-12-03': 'Alex Kim' },
+    headNurses: { '2026-12-01': 'Alex Kim, Jamie Lee', '2026-12-03': 'Alex Kim, Jamie Lee' },
   });
-  assert.throws(() => parseSchedule({ dates: ['2026-12-01'], headNurse: 'Alex Kim, Jamie Lee' }), { statusCode: 400 });
+  assert.deepEqual(parseSchedule({ dates: ['2026-12-01'], 'Head Nurse': 'Larrier, Damiliols' }).headNurses,
+    { '2026-12-01': 'Larrier, Damiliols' });
   assert.deepEqual(parseSchedule({ dates: ['2026-12-01', '2026-12-03'], headNurse: '' }).headNurses,
     { '2026-12-01': null, '2026-12-03': null });
 });
 
 test('rejects ambiguous CSV counts and malformed nurse names', () => {
   for (const body of [
-    { dates: ['2026-12-01', '2026-12-02'], headNurse: 'Alex, Jamie, Sam' },
-    { dates: ['2026-12-01'], headNurse: 'Alex, Jamie' },
+    { dates: ['2026-12-01'], headNurse: 'Alex, Jamie, Sam' },
     { dates: ['2026-12-01', '2026-12-02'], headNurse: 'Alex, ' },
     { dates: ['2026-12-01'], headNurse: 'A'.repeat(101) },
   ]) assert.throws(() => parseSchedule(body), { statusCode: 400 });
@@ -133,8 +133,8 @@ test('accepts a request without authorization and reports counts', async () => {
 test('passes head-nurse assignments through to storage and returns updated dates', async () => {
   const result = await request({ body: { dates: ['2026-12-01', '2026-12-02'], headNurse: 'Alex Kim, Jamie Lee' } },
     async () => ({ addedDates: ['2026-12-01'], skippedDates: [], updatedDates: ['2026-12-02'] }));
-  assert.equal(result.savedHeadNurses['2026-12-01'], 'Alex Kim');
-  assert.equal(result.savedHeadNurses['2026-12-02'], 'Jamie Lee');
+  assert.equal(result.savedHeadNurses['2026-12-01'], 'Alex Kim, Jamie Lee');
+  assert.equal(result.savedHeadNurses['2026-12-02'], 'Alex Kim, Jamie Lee');
   assert.equal(result.body.updated, 1);
 });
 
