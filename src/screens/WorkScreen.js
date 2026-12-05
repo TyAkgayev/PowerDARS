@@ -105,6 +105,11 @@ function DayCell({ day, year, month, entry, activeShift, location, onPress, onDe
                   📍 {entry.location}
                 </Text>
               ) : null}
+              {entry.headNurse ? (
+                <Text style={dc.headNurseTxt} numberOfLines={1}>
+                  {entry.headNurse}
+                </Text>
+              ) : null}
               <TouchableOpacity style={dc.xBtn} onPress={() => onDelete(day)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
                 <Text style={[dc.xTxt, { color: shift.color }]}>✕</Text>
               </TouchableOpacity>
@@ -365,8 +370,8 @@ const s = StyleSheet.create({
 });
 
 const dc = StyleSheet.create({
-  cell: { minHeight: 90, padding: 6 },
-  cellMobile: { minHeight: 60 },
+  cell: { minHeight: 106, padding: 6 },
+  cellMobile: { minHeight: 76 },
   cellEmpty: { backgroundColor: 'transparent' },
   cellClickable: { backgroundColor: '#F0F4FF' },
   dayNum: { fontSize: 13, fontWeight: '600', color: C.text, marginBottom: 4 },
@@ -376,6 +381,7 @@ const dc = StyleSheet.create({
   },
   shiftTxt: { fontSize: 10, fontWeight: '700' },
   locTxt: { fontSize: 9, fontWeight: '500' },
+  headNurseTxt: { fontSize: 9, fontWeight: '600', color: '#374151', paddingRight: 12 },
   xBtn: { position: 'absolute', top: 2, right: 2 },
   xTxt: { fontSize: 10, fontWeight: '700' },
   addHint: { fontSize: 18, color: C.primary, textAlign: 'center', marginTop: 4, opacity: 0.4 },

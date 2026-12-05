@@ -12,13 +12,21 @@ Request example (replace these with confirmed work dates; do not submit the exam
   "dates": ["2026-12-01", "2026-12-03", "2026-12-05"]
 }
 
-Send only the dates field. Dates must be real calendar dates in YYYY-MM-DD format, using the work schedule's New York calendar dates. Establish the year and month from the schedule; if ambiguous, ask for clarification rather than guessing. Do not convert a calendar date through UTC or send timestamps. Send at most 100 dates per request; split larger schedules into batches.
+Dates must be real calendar dates in YYYY-MM-DD format, using the work schedule's New York calendar dates. Establish the year and month from the schedule; if ambiguous, ask for clarification rather than guessing. Do not convert a calendar date through UTC or send timestamps. Send at most 100 dates per request; split larger schedules into batches.
+
+If the email identifies the Head Nurse for each shift, include a `Head Nurse` CSV field, with one name for every unique date, in the same order as the dates array. Example:
+{
+  "dates": ["2026-12-03", "2026-12-01"],
+  "Head Nurse": "Alex Kim, Jamie Lee"
+}
+This associates Alex Kim with December 3 and Jamie Lee with December 1, even though the app sorts dates for display. If one Head Nurse covers every date, send just that one name. Omit the field if the email does not provide the name; never guess. Names are displayed under their associated work date without a “Head Nurse” label.
 
 The endpoint automatically creates each new date with:
 - Shift: 7am-7pm
 - Location: Kings County
+- Optional Head Nurse name, when supplied
 
-These are saved to the same calendar collection already used by the Work tab. Existing dates are never overwritten or erased, even if they contain different hours or a different location. Duplicate dates within a request are deduplicated. Resending the same schedule is safe: already-present dates are skipped. Cancellation emails and corrections to existing shifts need manual review; this endpoint cannot remove or replace a shift.
+These are saved to the same calendar collection already used by the Work tab. Existing dates are never erased, and their hours and location are not changed. Duplicate dates within a request are deduplicated. Resending the same schedule is safe: already-present dates are skipped unless the Head Nurse name for an endpoint-created entry changed. Cancellation emails and corrections to existing shifts need manual review; this endpoint cannot remove or replace a shift.
 
 A successful HTTP 200 response looks like:
 {
@@ -27,12 +35,14 @@ A successful HTTP 200 response looks like:
   "location": "Kings County",
   "added": 2,
   "skipped": 1,
+  "updated": 0,
   "addedDates": ["2026-12-03", "2026-12-05"],
-  "skippedDates": ["2026-12-01"]
+  "skippedDates": ["2026-12-01"],
+  "updatedDates": []
 }
 
-Report added and skipped counts accurately. A skipped date means an entry already exists, not that its current hours/location were changed or confirmed to match.
+Report added, skipped, and updated counts accurately. A skipped date means an entry already exists, not that its current hours/location were changed or confirmed to match. If an existing entry was previously created by this endpoint, a new supplied Head Nurse name updates only that name; manually created entries are left unchanged. Re-sending the same name is safe.
 
 On a network timeout or HTTP 500, retry the same dates with exponential backoff. For HTTP 400/405/413/415, correct the format, method, or size before retrying. Invalid dates reject the whole request before any writes. An empty dates array is accepted as a no-op connectivity check.
 
-There is no need to change the Work tab frontend for this integration. Its existing live database subscription picks up new shifts. Previously saved entries stay in the database; the current Work UI hides past-shift details by design.
+The Work tab's live database subscription picks up new shifts and Head Nurse names. Previously saved entries stay in the database; the current Work UI hides past-shift details by design.

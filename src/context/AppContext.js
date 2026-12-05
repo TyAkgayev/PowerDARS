@@ -380,8 +380,12 @@ export function AppProvider({ children }) {
 
   // — Work Schedule —
   const setWorkShift = useCallback(async (dateStr, shift, location) => {
-    await setDoc(uDoc('workSchedule', dateStr), { date: dateStr, shift, location: location || '' });
-  }, [uid]);
+    const headNurse = workSchedule[dateStr]?.headNurse;
+    await setDoc(uDoc('workSchedule', dateStr), {
+      date: dateStr, shift, location: location || '', source: 'manual',
+      ...(headNurse ? { headNurse } : {}),
+    }, { merge: true });
+  }, [uid, workSchedule]);
 
   const deleteWorkShift = useCallback(async (dateStr) => {
     await deleteDoc(uDoc('workSchedule', dateStr));
