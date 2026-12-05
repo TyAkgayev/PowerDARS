@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, useWindowDimensions, ActivityIndicator, TouchableOpacity, Linking } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, useWindowDimensions, ActivityIndicator, TouchableOpacity, Linking, TextInput } from 'react-native';
 
-import { collection, onSnapshot, doc, updateDoc, serverTimestamp } from 'firebase/firestore';
+import { collection, onSnapshot, doc, updateDoc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { db } from '../config/firebase';
 import { useAuth } from '../context/AuthContext';
 import { enablePushNotifications, checkPushNotificationsEnabled } from '../utils/pushNotifications';
@@ -31,6 +31,12 @@ function formatCountdown(deadline, now) {
   return `Overdue · ${duration}`;
 }
 
+function isValidDeadline(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
 export default function TimeScreen() {
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
@@ -43,6 +49,14 @@ export default function TimeScreen() {
   const [resolving, setResolving] = useState(null);
   const [expandedAlertId, setExpandedAlertId] = useState(null);
   const [now, setNow] = useState(() => new Date());
+  const [showAlertForm, setShowAlertForm] = useState(false);
+  const [customTitle, setCustomTitle] = useState('');
+  const [customSummary, setCustomSummary] = useState('');
+  const [customDeadline, setCustomDeadline] = useState('');
+  const [customCategory, setCustomCategory] = useState('');
+  const [customPriority, setCustomPriority] = useState('normal');
+  const [savingCustomAlert, setSavingCustomAlert] = useState(false);
+  const [customAlertError, setCustomAlertError] = useState(null);
 
   useEffect(() => {
     const timer = setInterval(() => setNow(new Date()), 30000);
@@ -80,6 +94,56 @@ export default function TimeScreen() {
       setActionError('Unable to resolve this alert. Please try again.');
     } finally {
       setResolving(null);
+    }
+  };
+
+  const saveCustomAlert = async () => {
+    const title = customTitle.trim();
+    const summary = customSummary.trim();
+    const deadline = customDeadline.trim();
+    const category = customCategory.trim();
+    setCustomAlertError(null);
+
+    if (!title || !summary) {
+      setCustomAlertError('Add a title and description for this alert.');
+      return;
+    }
+    if (!uid) {
+      setCustomAlertError('Sign in before saving a custom alert.');
+      return;
+    }
+    if (deadline && !isValidDeadline(deadline)) {
+      setCustomAlertError('Enter a real deadline in YYYY-MM-DD format, or leave it blank.');
+      return;
+    }
+
+    setSavingCustomAlert(true);
+    try {
+      const alertRef = doc(collection(db, 'users', uid, 'timeSensitiveAlerts'));
+      await setDoc(alertRef, {
+        source: 'manual',
+        externalId: alertRef.id,
+        title,
+        summary,
+        priority: customPriority,
+        deadline: deadline || null,
+        category: category || 'Personal',
+        excerpt: null,
+        sourceUrl: null,
+        status: 'open',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      setCustomTitle('');
+      setCustomSummary('');
+      setCustomDeadline('');
+      setCustomCategory('');
+      setCustomPriority('normal');
+      setShowAlertForm(false);
+    } catch {
+      setCustomAlertError('Unable to save this alert. Please try again.');
+    } finally {
+      setSavingCustomAlert(false);
     }
   };
 
@@ -125,6 +189,89 @@ export default function TimeScreen() {
         <TouchableOpacity accessibilityRole="button" disabled={pushBusy || pushEnabled} onPress={enablePush} style={styles.enableButton}>
           <Text style={styles.sourceButtonText}>{pushBusy ? 'Enabling…' : pushEnabled ? '✓ Notifications enabled' : 'Enable notifications'}</Text>
         </TouchableOpacity>
+      </View>
+      <View style={styles.customAlertSection}>
+        <TouchableOpacity
+          accessibilityRole="button"
+          accessibilityState={{ expanded: showAlertForm }}
+          onPress={() => { setShowAlertForm(value => !value); setCustomAlertError(null); }}
+          style={styles.addAlertButton}
+        >
+          <Text style={styles.addAlertButtonText}>{showAlertForm ? '−  Cancel custom alert' : '+  Add custom alert'}</Text>
+        </TouchableOpacity>
+        {showAlertForm && (
+          <View style={styles.customAlertCard}>
+            <Text style={styles.customAlertTitle}>Create an alert</Text>
+            <Text style={styles.inputLabel}>Title</Text>
+            <TextInput
+              accessibilityLabel="Alert title"
+              style={styles.input}
+              value={customTitle}
+              onChangeText={setCustomTitle}
+              placeholder="e.g. Renew car insurance"
+              placeholderTextColor="#9CA3AF"
+              maxLength={200}
+              returnKeyType="next"
+            />
+            <Text style={styles.inputLabel}>Description</Text>
+            <TextInput
+              accessibilityLabel="Alert description"
+              style={[styles.input, styles.multilineInput]}
+              value={customSummary}
+              onChangeText={setCustomSummary}
+              placeholder="What do you need to remember?"
+              placeholderTextColor="#9CA3AF"
+              maxLength={4000}
+              multiline
+              textAlignVertical="top"
+            />
+            <View style={styles.optionalFields}>
+              <View style={styles.optionalField}>
+                <Text style={styles.inputLabel}>Deadline (optional)</Text>
+                <TextInput
+                  accessibilityLabel="Alert deadline"
+                  style={styles.input}
+                  value={customDeadline}
+                  onChangeText={setCustomDeadline}
+                  placeholder="YYYY-MM-DD"
+                  placeholderTextColor="#9CA3AF"
+                  maxLength={10}
+                  autoCapitalize="none"
+                />
+              </View>
+              <View style={styles.optionalField}>
+                <Text style={styles.inputLabel}>Category (optional)</Text>
+                <TextInput
+                  accessibilityLabel="Alert category"
+                  style={styles.input}
+                  value={customCategory}
+                  onChangeText={setCustomCategory}
+                  placeholder="Personal"
+                  placeholderTextColor="#9CA3AF"
+                  maxLength={80}
+                />
+              </View>
+            </View>
+            <Text style={styles.inputLabel}>Priority</Text>
+            <View style={styles.priorityOptions}>
+              {['low', 'normal', 'high', 'critical'].map(priority => (
+                <TouchableOpacity
+                  key={priority}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected: customPriority === priority }}
+                  onPress={() => setCustomPriority(priority)}
+                  style={[styles.priorityOption, customPriority === priority && styles.priorityOptionSelected]}
+                >
+                  <Text style={[styles.priorityOptionText, customPriority === priority && styles.priorityOptionTextSelected]}>{priority}</Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+            {customAlertError && <Text accessibilityRole="alert" style={styles.error}>{customAlertError}</Text>}
+            <TouchableOpacity accessibilityRole="button" disabled={savingCustomAlert} onPress={saveCustomAlert} style={[styles.saveAlertButton, savingCustomAlert && styles.disabledButton]}>
+              <Text style={styles.saveAlertButtonText}>{savingCustomAlert ? 'Saving…' : 'Save alert'}</Text>
+            </TouchableOpacity>
+          </View>
+        )}
       </View>
       {actionError && <Text accessibilityRole="alert" style={[styles.error, { marginBottom: 16 }]}>{actionError}</Text>}
       <View style={styles.sectionHeader}>
@@ -182,7 +329,7 @@ export default function TimeScreen() {
           <View style={styles.iconCircle}><Text style={styles.emptyIcon}>⏳</Text></View>
           <Text style={styles.emptyTitle}>No alerts yet</Text>
           <Text style={styles.emptyText}>
-            Important notices will appear here when received. Alerts stay visible so you can keep track of what needs your attention.
+            Add a custom alert above or wait for an important notice to arrive. Open alerts stay here until you mark them resolved.
           </Text>
           <View style={styles.note}>
             <Text style={styles.noteText}>Open alerts are included in your daily reminders until you mark them resolved.</Text>
@@ -198,6 +345,24 @@ const styles = StyleSheet.create({
   notificationTitle: { fontSize: 15, fontWeight: '700', color: '#1F2937' },
   notificationText: { fontSize: 13, lineHeight: 20, color: '#6B7280', marginTop: 4 },
   enableButton: { minHeight: 44, paddingHorizontal: 12, justifyContent: 'center', backgroundColor: '#EEF2FF', borderRadius: 8 },
+  customAlertSection: { marginTop: -8, marginBottom: 22 },
+  addAlertButton: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingHorizontal: 4 },
+  addAlertButtonText: { color: '#4361EE', fontWeight: '700', fontSize: 14 },
+  customAlertCard: { backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#E5E7EB', borderRadius: 14, padding: 18, marginTop: 8, gap: 8 },
+  customAlertTitle: { color: '#1F2937', fontSize: 17, fontWeight: '700', marginBottom: 4 },
+  inputLabel: { color: '#4B5563', fontSize: 13, fontWeight: '600', marginTop: 4 },
+  input: { width: '100%', minHeight: 44, borderWidth: 1, borderColor: '#D1D5DB', borderRadius: 9, paddingHorizontal: 12, paddingVertical: 10, color: '#1F2937', fontSize: 14, backgroundColor: '#FFFFFF' },
+  multilineInput: { minHeight: 88, paddingTop: 10 },
+  optionalFields: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  optionalField: { flex: 1, minWidth: 200, gap: 8 },
+  priorityOptions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 2 },
+  priorityOption: { paddingHorizontal: 12, paddingVertical: 8, borderWidth: 1, borderColor: '#D1D5DB', borderRadius: 20, backgroundColor: '#FFFFFF' },
+  priorityOptionSelected: { borderColor: '#4361EE', backgroundColor: '#EEF2FF' },
+  priorityOptionText: { color: '#6B7280', fontSize: 12, fontWeight: '600', textTransform: 'capitalize' },
+  priorityOptionTextSelected: { color: '#4361EE' },
+  saveAlertButton: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', paddingHorizontal: 18, borderRadius: 9, backgroundColor: '#4361EE', marginTop: 8 },
+  saveAlertButtonText: { color: '#FFFFFF', fontWeight: '700', fontSize: 14 },
+  disabledButton: { opacity: 0.6 },
   alertList: { gap: 16 },
   alertCard: { backgroundColor: '#FFFFFF', borderRadius: 16, borderWidth: 1, borderColor: '#E5E7EB', padding: 18 },
   alertToggle: { minHeight: 72 },

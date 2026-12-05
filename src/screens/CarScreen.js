@@ -535,8 +535,8 @@ function CourtsCard({ licenseCheck, courtTickets, isMobile }) {
           {tickets.map((t, i) => (
             <View key={t.ticketNumber || i} style={tt.pillRow}>
               <View style={{ flex: 1 }}>
-                <Text style={tt.rowTitle}>{t.ticketNumber ? `#${t.ticketNumber}` : (t.raw || 'Ticket')}</Text>
-                {!!t.violationCharge && <Text style={tt.rowMeta}>{t.violationCharge}</Text>}
+                <Text style={tt.rowTitle}>{t.violationCharge || t.raw || 'Ticket'}</Text>
+                {!!t.ticketNumber && <Text style={tt.rowMeta}>Ticket #{t.ticketNumber}</Text>}
                 {!!t.hearingDate && <Text style={tt.rowHearing}>Hearing: {fmtHearingDate(t.hearingDate)}</Text>}
               </View>
               {!!t.violationPoints && <Text style={tt.rowAmount}>{t.violationPoints} pts</Text>}
