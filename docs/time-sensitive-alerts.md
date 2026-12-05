@@ -4,7 +4,7 @@
 
 ## Deployment and credentials
 
-This is a Firebase Cloud Function, separate from the Vercel frontend deployment. Before first deployment, configure a strong random Firebase secret named `TIME_SENSITIVE_ALERT_KEY` and securely supply the same value to the bot. Never place it in frontend code, this repository, or a URL. Deploy `functions:ingestTimeSensitiveAlert,functions:sendTimeSensitiveAlertReminders` from the repository root and use the HTTPS URL returned by Firebase. The function's region is `us-central1`.
+This is a public Firebase Cloud Function, separate from the Vercel frontend deployment. No shared key, Firebase login, or Authorization header is required. Deploy `functions:ingestTimeSensitiveAlert,functions:sendTimeSensitiveAlertReminders` from the repository root and use the HTTPS URL returned by Firebase. The function's region is `us-central1`.
 
 Every submission is saved only to the existing bot owner account configured in `functions/agents/timeSensitiveAlertIngest.js`; callers cannot choose a destination UID or email. Since there is no caller authentication, anyone who discovers the endpoint can submit bounded alert data to that one account. Payload validation, size limits, and stable IDs constrain errors and duplicates but do not identify the bot.
 
@@ -62,7 +62,7 @@ Retry timeouts and HTTP 500/503 with exponential backoff and the same ID. Fix HT
 
 ## Verification
 
-Run `node --test functions/test/timeSensitiveAlerts.test.js`. These tests cover validation, authentication, owner scoping, idempotency, corrections preserving lifecycle state, and error responses using a transaction stub. A deployed smoke test is still required to validate secrets, the owner lookup, Firestore, and the signed-in Time screen together.
+Run `node --test functions/test/timeSensitiveAlerts.test.js`. These tests cover validation, fixed owner scoping, idempotency, corrections preserving lifecycle state, and error responses using a transaction stub. A deployed smoke test is still required to validate the owner lookup, Firestore, and the signed-in Time screen together.
 
 ## Push reminders
 

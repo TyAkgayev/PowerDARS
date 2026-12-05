@@ -11,10 +11,6 @@
 //   bestbuy    -> users/{uid}/accountReports/{Best Buy accountId}
 //   capitalone -> users/{uid}/accountReports/{each of the 3 card accountIds}
 //
-// Auth is a long random shared secret (BOT_INGEST_KEY) sent as
-// "Authorization: Bearer <key>", not a Firebase ID token, because those expire
-// hourly and a bot can't refresh one. The key maps to a single owner account.
-//
 // Two endpoints:
 //   GET  botSchema        -> the JSON shape expected for each source (Best Buy
 //                            and Capital One fields come from the account's
@@ -22,12 +18,10 @@
 //                            this at the start of each run)
 //   POST ingestBotResult  -> { source, status?, error?, success?, summary?,
 //                              durationMinutes?, data }
-const crypto = require('crypto');
 const { onRequest } = require('firebase-functions/v2/https');
 const { defineSecret } = require('firebase-functions/params');
 const { admin, db, requireUser } = require('../lib/common');
 
-const BOT_INGEST_KEY = defineSecret('BOT_INGEST_KEY');
 // The bot's "check now" webhook (a Cursor automation). Both the URL and the
 // key are secrets: the repo is public and the URL alone can start runs.
 const BOT_TRIGGER_URL = defineSecret('BOT_TRIGGER_URL');
@@ -57,18 +51,6 @@ function httpError(statusCode, message) {
   const err = new Error(message);
   err.statusCode = statusCode;
   return err;
-}
-
-// Constant-time comparison so the key can't be guessed byte-by-byte from timing.
-function requireBotKey(req) {
-  const header = req.headers.authorization || '';
-  const provided = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
-  const expected = BOT_INGEST_KEY.value();
-  const a = crypto.createHash('sha256').update(provided).digest();
-  const b = crypto.createHash('sha256').update(expected).digest();
-  if (!provided || !expected || !crypto.timingSafeEqual(a, b)) {
-    throw httpError(401, 'Invalid bot key');
-  }
 }
 
 async function ownerUid() {
@@ -320,35 +302,36 @@ async function ingest(uid, body) {
 }
 
 // ── ingestBotResult ──────────────────────────────────────────────────────────
-exports.ingestBotResult = onRequest(
-  { secrets: [BOT_INGEST_KEY], invoker: 'public' },
-  async (req, res) => {
+function createIngestBotResultHandler({ getOwnerUid = ownerUid, save = ingest, logError = console.error } = {}) {
+  return async (req, res) => {
     try {
       if (req.method !== 'POST') throw httpError(405, 'Use POST');
-      requireBotKey(req);
+      if (req.rawBody && req.rawBody.length > 256 * 1024) throw httpError(413, 'Request body is too large');
       const body = isPlainObject(req.body) ? req.body : null;
       if (!body) throw httpError(400, 'Body must be JSON (Content-Type: application/json)');
       if (!SOURCES.includes(body.source)) {
         throw httpError(400, `"source" must be one of: ${SOURCES.join(', ')}`);
       }
-      const uid = await ownerUid();
-      const result = await ingest(uid, body);
+      const uid = await getOwnerUid();
+      const result = await save(uid, body);
       res.json({ ok: true, source: body.source, status: body.status === 'failed' ? 'failed' : 'completed', ...result });
     } catch (err) {
       if (err.statusCode) return res.status(err.statusCode).json({ ok: false, error: err.message });
-      console.error('ingestBotResult error:', err);
+      logError('ingestBotResult error:', err);
       res.status(500).json({ ok: false, error: 'Internal error' });
     }
-  }
-);
+  };
+}
+
+exports.createIngestBotResultHandler = createIngestBotResultHandler;
+exports.ingestBotResult = onRequest({ invoker: 'public' }, createIngestBotResultHandler());
 
 // ── botSchema ────────────────────────────────────────────────────────────────
 exports.botSchema = onRequest(
-  { secrets: [BOT_INGEST_KEY], invoker: 'public' },
+  { invoker: 'public' },
   async (req, res) => {
     try {
       if (req.method !== 'GET') throw httpError(405, 'Use GET');
-      requireBotKey(req);
       const uid = await ownerUid();
       const safe = async fn => { try { return await fn(); } catch (e) { return { error: e.message }; } };
 
