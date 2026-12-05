@@ -75,6 +75,10 @@ function PhoneModal({ visible, currentPhone, onSave, onClose }) {
 // ─── Calendar Day Cell ───────────────────────────────────────────────────────
 function DayCell({ day, year, month, entry, activeShift, location, onPress, onDelete, isMobile, isToday, isPast }) {
   const shift = (!isPast && entry) ? getShiftById(entry.shift) : null;
+  const headNurseNameParts = entry?.headNurse?.trim().split(/\s+/).filter(Boolean) || [];
+  const headNurseInitials = headNurseNameParts.length > 1
+    ? [headNurseNameParts[0][0], headNurseNameParts[headNurseNameParts.length - 1][0]]
+    : headNurseNameParts.length === 1 ? [headNurseNameParts[0][0]] : [];
   const isEmpty = !shift;
   const isClickable = !!activeShift && !isPast;
 
@@ -106,9 +110,16 @@ function DayCell({ day, year, month, entry, activeShift, location, onPress, onDe
                 </Text>
               ) : null}
               {entry.headNurse ? (
-                <Text style={dc.headNurseTxt} numberOfLines={1}>
-                  {entry.headNurse}
-                </Text>
+                <View style={dc.headNurseRow}>
+                  <Text style={dc.headNurseTxt} numberOfLines={1}>
+                    {headNurseInitials[0]?.toUpperCase()}
+                  </Text>
+                  {headNurseInitials[1] ? (
+                    <Text style={dc.headNurseTxt} numberOfLines={1}>
+                      {headNurseInitials[1].toUpperCase()}
+                    </Text>
+                  ) : null}
+                </View>
               ) : null}
               <TouchableOpacity style={dc.xBtn} onPress={() => onDelete(day)} hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}>
                 <Text style={[dc.xTxt, { color: shift.color }]}>✕</Text>
@@ -376,12 +387,13 @@ const dc = StyleSheet.create({
   cellClickable: { backgroundColor: '#F0F4FF' },
   dayNum: { fontSize: 13, fontWeight: '600', color: C.text, marginBottom: 4 },
   shiftTag: {
-    borderRadius: 6, borderWidth: 1, padding: 4, gap: 2,
+    borderRadius: 6, borderWidth: 1, padding: 4, gap: 2, paddingBottom: 18,
     position: 'relative',
   },
   shiftTxt: { fontSize: 10, fontWeight: '700' },
   locTxt: { fontSize: 9, fontWeight: '500' },
-  headNurseTxt: { fontSize: 9, fontWeight: '600', color: '#374151', paddingRight: 12 },
+  headNurseRow: { position: 'absolute', bottom: 3, left: 5, right: 5, flexDirection: 'row', justifyContent: 'space-between' },
+  headNurseTxt: { fontSize: 10, fontWeight: '700', color: '#374151' },
   xBtn: { position: 'absolute', top: 2, right: 2 },
   xTxt: { fontSize: 10, fontWeight: '700' },
   addHint: { fontSize: 18, color: C.primary, textAlign: 'center', marginTop: 4, opacity: 0.4 },
