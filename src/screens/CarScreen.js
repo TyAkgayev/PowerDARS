@@ -491,9 +491,13 @@ function CourtsCard({ licenseCheck, courtTickets, isMobile }) {
 
   const rawTickets = mergeCourtTickets(licenseCheck?.tickets, courtTickets);
   const tickets = useMemo(() => {
+    // Hearing dates arrive as YYYY-MM-DD. Parse as local calendar dates so
+    // sorting is stable across time zones and places the soonest hearing first.
     const hearingTime = (t) => {
-      const ms = t.hearingDate ? new Date(t.hearingDate).getTime() : NaN;
-      return isNaN(ms) ? Infinity : ms;
+      const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(t.hearingDate || '');
+      if (!match) return Infinity;
+      const [, year, month, day] = match;
+      return new Date(Number(year), Number(month) - 1, Number(day)).getTime();
     };
     return [...rawTickets].sort((a, b) => hearingTime(a) - hearingTime(b));
   }, [rawTickets]);
