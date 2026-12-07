@@ -68,7 +68,7 @@ Run `node --test functions/test/timeSensitiveAlerts.test.js`. These tests cover 
 
 The schedule is `0 9,15 * * *` in `America/New_York`. Each run sends one digest per user with open alerts to their registered devices, including overdue alerts and notices without confirmed deadlines. Empty feeds send nothing. Digests show up to four titles/deadlines and the count of additional alerts.
 
-Custom alerts created directly in the Time screen may include an optional `deadlineTime` in 24-hour `HH:MM` format. The countdown updates every second, and reminder digests show dates as `DD-MM-YYYY` with the time when one is set. Bot ingestion continues to use the date-only `deadline` field unless its endpoint schema is separately updated.
+Custom alerts created directly in the Time screen may include an optional `deadlineTime` in 24-hour `HH:MM` format. The countdown updates every second. Dates display as `MM-DD-YYYY`; entry accepts separated dates such as `MM-DD-YYYY` or `MM/DD/YYYY`, as well as compact `MMDDYY` and `MMDDYYYY` dates (for example, `101226` or `10122026`). Alerts are ordered by soonest deadline, with undated alerts last and overdue deadlines shown in red. Reminder digests show dates as `DD-MM-YYYY` with the time when one is set. Bot ingestion continues to use the date-only `deadline` field unless its endpoint schema is separately updated.
 
 Users enable notifications from Time on each browser/device, or reuse an existing registration from the Car screen. OS/browser permission still requires the user's action. Native app push is not supported by the existing registration utility; this implementation uses web push. Successful FCM acceptance does not guarantee device delivery at an exact second.
 

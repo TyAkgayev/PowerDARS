@@ -58,18 +58,42 @@ function isValidDeadline(value) {
 }
 
 function parseDeadlineInput(value) {
-  const match = /^(\d{2})-(\d{2})-(\d{4})$/.exec(value);
-  if (!match) return null;
-  const [, day, month, year] = match;
-  const isoDate = `${year}-${month}-${day}`;
+  const trimmed = value.trim();
+  let month;
+  let day;
+  let year;
+
+  const compact = /^(\d{2})(\d{2})(\d{2}|\d{4})$/.exec(trimmed);
+  const separated = /^(\d{1,2})[-/](\d{1,2})[-/](\d{2}|\d{4})$/.exec(trimmed);
+  if (compact) {
+    [, month, day, year] = compact;
+  } else if (separated) {
+    [, month, day, year] = separated;
+  } else {
+    return null;
+  }
+
+  if (year.length === 2) year = `20${year}`;
+  const isoDate = `${year}-${month.padStart(2, '0')}-${day.padStart(2, '0')}`;
   return isValidDeadline(isoDate) ? isoDate : null;
 }
 
 function formatDeadline(deadline, deadlineTime) {
   if (!deadline || !isValidDeadline(deadline)) return 'Deadline needs review';
   const [year, month, day] = deadline.split('-');
-  const date = `${day}-${month}-${year}`;
+  const date = `${month}-${day}-${year}`;
   return deadlineTime && isValidDeadlineTime(deadlineTime) ? `${date} at ${deadlineTime}` : date;
+}
+
+function isAlertOverdue(alert, now) {
+  if (!alert.deadline || !isValidDeadline(alert.deadline)) return false;
+  const [year, month, day] = alert.deadline.split('-').map(Number);
+  if (alert.deadlineTime && isValidDeadlineTime(alert.deadlineTime)) {
+    const [hours, minutes] = alert.deadlineTime.split(':').map(Number);
+    return now >= new Date(year, month - 1, day, hours, minutes);
+  }
+  const dayAfterDeadline = new Date(year, month - 1, day + 1);
+  return now >= dayAfterDeadline;
 }
 
 export default function TimeScreen() {
@@ -151,7 +175,7 @@ export default function TimeScreen() {
       return;
     }
     if (deadlineInput && !deadline) {
-      setCustomAlertError('Enter a real deadline in DD-MM-YYYY format, or leave it blank.');
+      setCustomAlertError('Enter a real deadline like MM-DD-YYYY, MM/DD/YYYY, 101226, or 10122026.');
       return;
     }
     if (deadlineTime && !isValidDeadlineTime(deadlineTime)) {
@@ -202,7 +226,17 @@ export default function TimeScreen() {
     return onSnapshot(collection(db, 'users', uid, 'timeSensitiveAlerts'), snapshot => {
       const alerts = snapshot.docs.map(doc => ({ ...doc.data(), id: doc.id }))
         .filter(alert => alert.status === 'open')
-        .sort((a, b) => getCreatedAt(b) - getCreatedAt(a));
+        .sort((a, b) => {
+          const deadlineTime = (alert) => {
+            if (!alert.deadline || !isValidDeadline(alert.deadline)) return Infinity;
+            const [year, month, day] = alert.deadline.split('-').map(Number);
+            const time = alert.deadlineTime && isValidDeadlineTime(alert.deadlineTime)
+              ? alert.deadlineTime.split(':').map(Number)
+              : [23, 59];
+            return new Date(year, month - 1, day, time[0], time[1]).getTime();
+          };
+          return deadlineTime(a) - deadlineTime(b) || getCreatedAt(b) - getCreatedAt(a);
+        });
       setFeed({ uid, alerts, loading: false, error: null });
     }, () => setFeed({ uid, alerts: [], loading: false, error: 'Unable to load alerts. Please reopen Time to try again.' }));
   }, [uid]);
@@ -281,7 +315,7 @@ export default function TimeScreen() {
                   style={styles.input}
                   value={customDeadline}
                   onChangeText={setCustomDeadline}
-                  placeholder="DD-MM-YYYY"
+                  placeholder="MM-DD-YYYY or 101226"
                   placeholderTextColor="#9CA3AF"
                   maxLength={10}
                   autoCapitalize="none"
@@ -367,7 +401,7 @@ export default function TimeScreen() {
                   <Text style={styles.expandIndicator}>{expandedAlertId === alert.id ? '−' : '+'}</Text>
                 </View>
                 <Text accessibilityRole="header" style={styles.alertTitle}>{alert.title}</Text>
-                <Text style={styles.deadline}>{formatCountdown(alert.deadline, alert.deadlineTime, now)}</Text>
+                <Text style={[styles.deadline, isAlertOverdue(alert, now) && styles.overdueDeadline]}>{formatCountdown(alert.deadline, alert.deadlineTime, now)}</Text>
               </TouchableOpacity>
               {expandedAlertId === alert.id && (
                 <View style={styles.alertDetails}>
@@ -439,6 +473,7 @@ const styles = StyleSheet.create({
   alertTitle: { fontSize: 19, fontWeight: '700', color: '#1F2937' },
   summary: { fontSize: 15, lineHeight: 23, color: '#4B5563', marginTop: 8 },
   deadline: { fontSize: 14, fontWeight: '700', color: '#4361EE', marginTop: 8 },
+  overdueDeadline: { color: '#B91C1C' },
   detailDeadline: { fontSize: 13, fontWeight: '600', color: '#6B7280', marginTop: 12 },
   excerpt: { fontSize: 13, lineHeight: 20, color: '#6B7280', marginTop: 14, borderLeftWidth: 3, borderLeftColor: '#E5E7EB', paddingLeft: 12 },
   sourceButton: { alignSelf: 'flex-start', minHeight: 44, justifyContent: 'center', marginTop: 8 },
