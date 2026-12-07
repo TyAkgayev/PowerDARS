@@ -8,7 +8,7 @@ import { enablePushNotifications, checkPushNotificationsEnabled } from '../utils
 
 const getCreatedAt = alert => alert.createdAt?.toMillis?.() || 0;
 
-function formatCountdown(deadline, now) {
+function formatCountdown(deadline, deadlineTime, now) {
   if (!deadline || !/^\d{4}-\d{2}-\d{2}$/.test(deadline)) return 'Deadline needs review';
   const [year, month, day] = deadline.split('-').map(Number);
   const deadlineStart = new Date(year, month - 1, day);
@@ -16,25 +16,60 @@ function formatCountdown(deadline, now) {
     return 'Deadline needs review';
   }
 
+  if (deadlineTime) {
+    if (!isValidDeadlineTime(deadlineTime)) return 'Deadline needs review';
+    const [hours, minutes] = deadlineTime.split(':').map(Number);
+    const target = new Date(year, month - 1, day, hours, minutes);
+    const totalSeconds = Math.ceil(Math.abs(target.getTime() - now.getTime()) / 1000);
+    const duration = formatDuration(totalSeconds);
+    return now < target ? `Due in ${duration}` : `Overdue · ${duration}`;
+  }
+
   const nextDay = new Date(year, month - 1, day + 1);
   const isDueToday = now >= deadlineStart && now < nextDay;
   const target = now < deadlineStart ? deadlineStart : nextDay;
-  const diff = Math.abs(target.getTime() - now.getTime());
-  const totalMinutes = Math.ceil(diff / 60000);
-  const days = Math.floor(totalMinutes / (24 * 60));
-  const hours = Math.floor((totalMinutes % (24 * 60)) / 60);
-  const minutes = totalMinutes % 60;
-  const duration = days ? `${days}d ${hours}h` : hours ? `${hours}h ${minutes}m` : `${minutes}m`;
+  const totalSeconds = Math.ceil(Math.abs(target.getTime() - now.getTime()) / 1000);
+  const duration = formatDuration(totalSeconds);
 
   if (isDueToday) return `Due today · ${duration} left`;
   if (now < deadlineStart) return `In ${duration}`;
   return `Overdue · ${duration}`;
 }
 
+function formatDuration(totalSeconds) {
+  const days = Math.floor(totalSeconds / 86400);
+  const hours = Math.floor((totalSeconds % 86400) / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (days) return `${days}d ${hours}h ${minutes}m ${seconds}s`;
+  if (hours) return `${hours}h ${minutes}m ${seconds}s`;
+  if (minutes) return `${minutes}m ${seconds}s`;
+  return `${seconds}s`;
+}
+
+function isValidDeadlineTime(value) {
+  return /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
 function isValidDeadline(value) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
   const date = new Date(`${value}T00:00:00.000Z`);
   return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function parseDeadlineInput(value) {
+  const match = /^(\d{2})-(\d{2})-(\d{4})$/.exec(value);
+  if (!match) return null;
+  const [, day, month, year] = match;
+  const isoDate = `${year}-${month}-${day}`;
+  return isValidDeadline(isoDate) ? isoDate : null;
+}
+
+function formatDeadline(deadline, deadlineTime) {
+  if (!deadline || !isValidDeadline(deadline)) return 'Deadline needs review';
+  const [year, month, day] = deadline.split('-');
+  const date = `${day}-${month}-${year}`;
+  return deadlineTime && isValidDeadlineTime(deadlineTime) ? `${date} at ${deadlineTime}` : date;
 }
 
 export default function TimeScreen() {
@@ -53,13 +88,14 @@ export default function TimeScreen() {
   const [customTitle, setCustomTitle] = useState('');
   const [customSummary, setCustomSummary] = useState('');
   const [customDeadline, setCustomDeadline] = useState('');
+  const [customDeadlineTime, setCustomDeadlineTime] = useState('');
   const [customCategory, setCustomCategory] = useState('');
   const [customPriority, setCustomPriority] = useState('normal');
   const [savingCustomAlert, setSavingCustomAlert] = useState(false);
   const [customAlertError, setCustomAlertError] = useState(null);
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 30000);
+    const timer = setInterval(() => setNow(new Date()), 1000);
     return () => clearInterval(timer);
   }, []);
 
@@ -100,7 +136,9 @@ export default function TimeScreen() {
   const saveCustomAlert = async () => {
     const title = customTitle.trim();
     const summary = customSummary.trim();
-    const deadline = customDeadline.trim();
+    const deadlineInput = customDeadline.trim();
+    const deadlineTime = customDeadlineTime.trim();
+    const deadline = deadlineInput ? parseDeadlineInput(deadlineInput) : null;
     const category = customCategory.trim();
     setCustomAlertError(null);
 
@@ -112,8 +150,16 @@ export default function TimeScreen() {
       setCustomAlertError('Sign in before saving a custom alert.');
       return;
     }
-    if (deadline && !isValidDeadline(deadline)) {
-      setCustomAlertError('Enter a real deadline in YYYY-MM-DD format, or leave it blank.');
+    if (deadlineInput && !deadline) {
+      setCustomAlertError('Enter a real deadline in DD-MM-YYYY format, or leave it blank.');
+      return;
+    }
+    if (deadlineTime && !isValidDeadlineTime(deadlineTime)) {
+      setCustomAlertError('Enter a time in 24-hour HH:MM format, such as 16:30.');
+      return;
+    }
+    if (deadlineTime && !deadline) {
+      setCustomAlertError('Add a deadline date before adding a time.');
       return;
     }
 
@@ -126,7 +172,8 @@ export default function TimeScreen() {
         title,
         summary,
         priority: customPriority,
-        deadline: deadline || null,
+        deadline,
+        deadlineTime: deadlineTime || null,
         category: category || 'Personal',
         excerpt: null,
         sourceUrl: null,
@@ -137,6 +184,7 @@ export default function TimeScreen() {
       setCustomTitle('');
       setCustomSummary('');
       setCustomDeadline('');
+      setCustomDeadlineTime('');
       setCustomCategory('');
       setCustomPriority('normal');
       setShowAlertForm(false);
@@ -233,10 +281,25 @@ export default function TimeScreen() {
                   style={styles.input}
                   value={customDeadline}
                   onChangeText={setCustomDeadline}
-                  placeholder="YYYY-MM-DD"
+                  placeholder="DD-MM-YYYY"
                   placeholderTextColor="#9CA3AF"
                   maxLength={10}
                   autoCapitalize="none"
+                  keyboardType="numbers-and-punctuation"
+                />
+              </View>
+              <View style={styles.optionalField}>
+                <Text style={styles.inputLabel}>Time (optional, 24-hour)</Text>
+                <TextInput
+                  accessibilityLabel="Alert deadline time"
+                  style={styles.input}
+                  value={customDeadlineTime}
+                  onChangeText={setCustomDeadlineTime}
+                  placeholder="HH:MM"
+                  placeholderTextColor="#9CA3AF"
+                  maxLength={5}
+                  autoCapitalize="none"
+                  keyboardType="numbers-and-punctuation"
                 />
               </View>
               <View style={styles.optionalField}>
@@ -304,12 +367,12 @@ export default function TimeScreen() {
                   <Text style={styles.expandIndicator}>{expandedAlertId === alert.id ? '−' : '+'}</Text>
                 </View>
                 <Text accessibilityRole="header" style={styles.alertTitle}>{alert.title}</Text>
-                <Text style={styles.deadline}>{formatCountdown(alert.deadline, now)}</Text>
+                <Text style={styles.deadline}>{formatCountdown(alert.deadline, alert.deadlineTime, now)}</Text>
               </TouchableOpacity>
               {expandedAlertId === alert.id && (
                 <View style={styles.alertDetails}>
                   {!!alert.summary && <Text style={styles.summary}>{alert.summary}</Text>}
-                  <Text style={styles.detailDeadline}>{alert.deadline ? `Deadline · ${alert.deadline}` : 'Deadline needs review'}</Text>
+                  <Text style={styles.detailDeadline}>{alert.deadline ? `Deadline · ${formatDeadline(alert.deadline, alert.deadlineTime)}` : 'Deadline needs review'}</Text>
                   {!!alert.excerpt && <Text style={styles.excerpt}>{alert.excerpt}</Text>}
                   <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Mark ${alert.title} resolved`} disabled={resolving !== null} onPress={() => resolveAlert(alert.id)} style={styles.sourceButton}>
                     <Text style={styles.sourceButtonText}>{resolving === alert.id ? 'Resolving…' : 'Mark resolved'}</Text>

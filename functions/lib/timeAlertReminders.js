@@ -8,13 +8,22 @@ function reminderSlot(date) {
   return `${parts.year}-${parts.month}-${parts.day}-${parts.hour}`;
 }
 
+function displayDeadline(alert) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(alert.deadline || '');
+  if (!match) return 'date needs review';
+  const [, year, month, day] = match;
+  const time = /^([01]\d|2[0-3]):[0-5]\d$/.test(alert.deadlineTime || '')
+    ? ` ${alert.deadlineTime}` : '';
+  return `${day}-${month}-${year}${time}`;
+}
+
 function buildReminder(alerts) {
   const open = alerts.filter(alert => alert.status === 'open');
   if (!open.length) return null;
   const priorities = { critical: 0, high: 1, normal: 2, low: 3 };
   open.sort((a, b) => (a.deadline || '9999').localeCompare(b.deadline || '9999')
     || (priorities[a.priority] ?? 2) - (priorities[b.priority] ?? 2));
-  const lines = open.slice(0, 4).map(alert => `${String(alert.title || 'Alert').slice(0, 140)} — ${alert.deadline || 'date needs review'}`);
+  const lines = open.slice(0, 4).map(alert => `${String(alert.title || 'Alert').slice(0, 140)} — ${displayDeadline(alert)}`);
   if (open.length > 4) lines.push(`+${open.length - 4} more in Time`);
   return {
     title: `Time · ${open.length} ${open.length === 1 ? 'alert needs' : 'alerts need'} attention`,
@@ -47,4 +56,4 @@ async function deliverReminder({ db, uid, slot, notification, send, now = Date.n
   }
 }
 
-module.exports = { TIME_ZONE, SCHEDULE, reminderSlot, buildReminder, deliverReminder };
+module.exports = { TIME_ZONE, SCHEDULE, reminderSlot, displayDeadline, buildReminder, deliverReminder };
