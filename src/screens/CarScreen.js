@@ -239,14 +239,14 @@ function fmtCheckedAt(checkedAt) {
   return d.toLocaleString('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 }
 
-// "2027-03-10" -> "03-10-27". Plain string manipulation (not Date parsing) so
+// "2027-03-10" -> "03-10-2027". Plain string manipulation (not Date parsing) so
 // there's no UTC-vs-local timezone shift risk; falls back to the raw value
 // if the agent ever returns something other than ISO YYYY-MM-DD.
 function fmtHearingDate(dateStr) {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr || '');
   if (!m) return dateStr;
   const [, yyyy, mm, dd] = m;
-  return `${mm}-${dd}-${yyyy.slice(2)}`;
+  return `${mm}-${dd}-${yyyy}`;
 }
 
 // Whole calendar days from today to the soonest open ticket's hearing date
@@ -499,7 +499,19 @@ function CourtsCard({ licenseCheck, courtTickets, isMobile }) {
       const [, year, month, day] = match;
       return new Date(Number(year), Number(month) - 1, Number(day)).getTime();
     };
-    return [...rawTickets].sort((a, b) => hearingTime(a) - hearingTime(b));
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    return [...rawTickets].sort((a, b) => {
+      const aTime = hearingTime(a);
+      const bTime = hearingTime(b);
+      const aUpcoming = aTime >= now.getTime();
+      const bUpcoming = bTime >= now.getTime();
+      // Show upcoming hearings first by closest date, then past hearings in
+      // reverse chronological order, with records lacking a date at the end.
+      if (aUpcoming !== bUpcoming) return aUpcoming ? -1 : 1;
+      if (aUpcoming) return aTime - bTime;
+      return bTime - aTime;
+    });
   }, [rawTickets]);
 
   return (
