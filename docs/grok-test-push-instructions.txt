@@ -1,0 +1,16 @@
+PowerDARS test push notification endpoint
+
+POST https://us-central1-dars-4e5d0.cloudfunctions.net/ingestTestPushNotification
+Content-Type: application/json
+
+No key or Authorization header is required. Send a message to display as a push notification on the phone/browser where PowerDARS notifications are enabled.
+
+Example:
+{
+  "title": "PowerDARS test",
+  "message": "This message should appear as a notification on my phone."
+}
+
+The title is optional and defaults to "PowerDARS Test". The message can also be sent in a `body` field. A plain text request body is also accepted. Messages must be non-empty and no more than 4000 characters; titles may be up to 200 characters.
+
+The endpoint always sends to the PowerDARS account's registered push devices. It does not accept a destination user ID. A successful response reports `ok: true` and the number of delivered pushes. If no device is registered, first enable notifications in the app. Retry only after a failure response; do not resend successful messages.
