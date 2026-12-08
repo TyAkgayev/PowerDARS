@@ -5,6 +5,7 @@ import {
 } from 'react-native';
 import { useApp } from '../context/AppContext';
 import { authedFetch } from '../utils/api';
+import AgentWorkspace from './AgentWorkspace';
 
 const CHECK_LICENSE_STATUS_URL = 'https://us-central1-dars-4e5d0.cloudfunctions.net/checkLicenseStatus';
 const POLL_LICENSE_STATUS_URL = 'https://us-central1-dars-4e5d0.cloudfunctions.net/pollLicenseStatus';
@@ -285,29 +286,69 @@ export default function AgentsScreen() {
   const agents = useAgentRegistry();
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
+  const [activeView, setActiveView] = useState('workspace');
 
   return (
-    <ScrollView style={s.screen} contentContainerStyle={[s.content, isMobile && s.contentMobile]}>
-      <View style={s.header}>
-        <Text style={s.title}>🤖 Agents</Text>
-        <Text style={s.subtitle}>Every browser-use agent running in PowerSync, what it's told to do, and what it last found.</Text>
-      </View>
+    <View style={s.screen}>
+      <View style={[s.content, isMobile && s.contentMobile]}>
+        <View style={s.header}>
+          <View style={s.headerCopy}>
+            <Text style={s.title}>Agents</Text>
+            <Text style={s.subtitle}>Create a workspace for the agents you want to work with.</Text>
+          </View>
+          <View style={s.viewSwitch}>
+            {[
+              { id: 'workspace', label: 'My agents' },
+              { id: 'automations', label: 'Automations' },
+            ].map(item => (
+              <TouchableOpacity
+                key={item.id}
+                accessibilityRole="tab"
+                accessibilityState={{ selected: activeView === item.id }}
+                onPress={() => setActiveView(item.id)}
+                style={[s.viewTab, activeView === item.id && s.viewTabActive]}
+              >
+                <Text style={[s.viewTabText, activeView === item.id && s.viewTabTextActive]}>{item.label}</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+        </View>
 
-      {agents.map(agent => (
-        <AgentCard key={agent.id} agent={agent} />
-      ))}
-    </ScrollView>
+        {activeView === 'workspace' ? (
+          <AgentWorkspace isMobile={isMobile} />
+        ) : (
+          <ScrollView style={s.automationScroll} contentContainerStyle={s.automationContent}>
+            <View style={s.automationIntro}>
+              <Text style={s.automationTitle}>Scheduled automations</Text>
+              <Text style={s.automationSubtitle}>Existing account and status checks continue to run here.</Text>
+            </View>
+            {agents.map(agent => <AgentCard key={agent.id} agent={agent} />)}
+          </ScrollView>
+        )}
+      </View>
+    </View>
   );
 }
 
 // ─── Styles ───────────────────────────────────────────────────────────────────
 const s = StyleSheet.create({
   screen: { flex: 1, backgroundColor: C.bg },
-  content: { padding: 28, paddingBottom: 60 },
-  contentMobile: { padding: 16, paddingBottom: 100 },
-  header: { marginBottom: 24 },
+  content: { flex: 1, padding: 26, paddingBottom: 26, width: '100%', maxWidth: 1400, alignSelf: 'center' },
+  contentMobile: { padding: 14, paddingBottom: 14 },
+  header: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-end', flexWrap: 'wrap', gap: 14, marginBottom: 18 },
+  headerCopy: { flex: 1, minWidth: 200 },
   title: { fontSize: 28, fontWeight: '800', color: C.text },
   subtitle: { fontSize: 14, color: C.muted, marginTop: 4, maxWidth: 520 },
+  viewSwitch: { flexDirection: 'row', backgroundColor: '#E9EDF6', padding: 4, borderRadius: 12, gap: 3 },
+  viewTab: { paddingHorizontal: 14, paddingVertical: 9, borderRadius: 9 },
+  viewTabActive: { backgroundColor: '#FFFFFF', shadowColor: '#111827', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.08, shadowRadius: 3, elevation: 1 },
+  viewTabText: { color: C.muted, fontSize: 12, fontWeight: '600' },
+  viewTabTextActive: { color: C.text },
+  automationScroll: { flex: 1 },
+  automationContent: { paddingBottom: 40 },
+  automationIntro: { backgroundColor: '#FFFFFF', borderRadius: 14, padding: 16, marginBottom: 16 },
+  automationTitle: { color: C.text, fontSize: 15, fontWeight: '700' },
+  automationSubtitle: { color: C.muted, fontSize: 12, marginTop: 4 },
 });
 
 const a = StyleSheet.create({
