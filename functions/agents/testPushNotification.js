@@ -45,7 +45,11 @@ exports.ingestTestPushNotification = onRequest(
         const owner = await db.collection('users').where('email', '==', OWNER_EMAIL).limit(1).get();
         if (owner.empty) return res.status(404).json({ error: 'Notification owner account not found.' });
 
-        const result = await sendToUserTokens(owner.docs[0].id, notification);
+        const result = await sendToUserTokens(owner.docs[0].id, notification, {
+          notificationId: requestId,
+          testPushRequestId: requestId,
+          dataOnly: true,
+        });
         const responseAtMs = Date.now();
         const fcmAcceptedAt = result.successCount > 0 ? result.fcmResponseAt : null;
         const diagnostics = {
@@ -90,6 +94,29 @@ exports.ingestTestPushNotification = onRequest(
         console.error('ingestTestPushNotification error', { ...diagnostics, message: err.message });
         return res.status(500).json({ error: 'Unable to send the test notification.', diagnostics });
       }
+    });
+  },
+);
+
+// The app and service worker call this after successfully asking the browser
+// to show a test notification. The request ID is a random UUID created by the
+// send endpoint, so it is not a reusable credential or user-provided target.
+exports.recordTestPushReceipt = onRequest(
+  { cors: true, invoker: 'public', region: 'us-central1' },
+  async (req, res) => {
+    const receivedAt = new Date().toISOString();
+    cors(req, res, async () => {
+      if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
+      const { requestId, channel } = req.body || {};
+      if (typeof requestId !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(requestId)) {
+        return res.status(400).json({ error: 'A valid test push requestId is required.' });
+      }
+      if (!['foreground', 'background'].includes(channel)) {
+        return res.status(400).json({ error: 'channel must be foreground or background.' });
+      }
+
+      console.info('Test push reached notification handler', { requestId, channel, receivedAt });
+      return res.json({ ok: true, requestId, channel, receivedAt });
     });
   },
 );

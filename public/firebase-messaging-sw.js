@@ -15,16 +15,29 @@ firebase.initializeApp({
 });
 
 const messaging = firebase.messaging();
+const TEST_PUSH_RECEIPT_URL = 'https://us-central1-dars-4e5d0.cloudfunctions.net/recordTestPushReceipt';
 
-messaging.onBackgroundMessage((payload) => {
+messaging.onBackgroundMessage(async (payload) => {
+  const testPushRequestId = payload.data?.testPushRequestId;
   // FCM displays notification payloads automatically in the background.
-  if (payload.notification) return;
-  const { title, body } = payload.data || {};
-  self.registration.showNotification(title || 'PowerSync', {
-    body: body || '',
-    icon: '/favicon.ico',
-    ...(payload.data?.notificationId
-      ? { tag: `powersync-${payload.data.notificationId}`, renotify: false }
-      : {}),
-  });
+  if (payload.notification && !testPushRequestId) return;
+  const { title, body } = payload.notification || payload.data || {};
+  try {
+    await self.registration.showNotification(title || 'PowerSync', {
+      body: body || '',
+      icon: '/favicon.ico',
+      ...(payload.data?.notificationId
+        ? { tag: `powersync-${payload.data.notificationId}`, renotify: false }
+        : {}),
+    });
+    if (testPushRequestId) {
+      await fetch(TEST_PUSH_RECEIPT_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ requestId: testPushRequestId, channel: 'background' }),
+      });
+    }
+  } catch {
+    // A failed receipt log must not affect notification handling.
+  }
 });

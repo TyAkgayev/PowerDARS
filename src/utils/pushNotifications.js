@@ -6,6 +6,19 @@ import firebaseApp, { db, auth } from '../config/firebase';
 // certificates. Only the public key is needed here — Firebase's backend
 // holds the private half and does the actual push signing.
 const VAPID_PUBLIC_KEY = 'BB6a79La0zEcSLXxq5dKROfsNtbu_XRkQw7hTX7puRjBhBUgcNJydyEF0sM76bKqBu4A68gPSjs6FVjCzscHWAM';
+const TEST_PUSH_RECEIPT_URL = 'https://us-central1-dars-4e5d0.cloudfunctions.net/recordTestPushReceipt';
+
+async function recordTestPushReceipt(requestId, channel) {
+  try {
+    await fetch(TEST_PUSH_RECEIPT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requestId, channel }),
+    });
+  } catch {
+    // Receipt diagnostics must never interfere with showing the notification.
+  }
+}
 
 function assertWebPushSupported() {
   if (Platform.OS !== 'web') {
@@ -106,8 +119,9 @@ export async function listenForForegroundMessages() {
       if (!(await isSupported())) return;
       const messaging = getMessaging(firebaseApp);
       onMessage(messaging, async payload => {
-        const { title, body } = payload.notification || {};
+        const { title, body } = payload.notification || payload.data || {};
         const notificationId = payload.data?.notificationId;
+        const testPushRequestId = payload.data?.testPushRequestId;
         try {
           const registration = await navigator.serviceWorker.getRegistration();
           if (registration) {
@@ -123,6 +137,7 @@ export async function listenForForegroundMessages() {
               ...(notificationId ? { tag: `powersync-${notificationId}`, renotify: false } : {}),
             });
           }
+          if (testPushRequestId) await recordTestPushReceipt(testPushRequestId, 'foreground');
         } catch {
           // A browser notification failure must not break the running app.
         }

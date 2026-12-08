@@ -434,3 +434,4 @@ exports.sendTimeSensitiveAlertReminders = require('./notifications/timeSensitive
 exports.ingestNYCHHCWorkSchedule = require('./agents/nychhcWorkScheduleIngest').ingestNYCHHCWorkSchedule;
 exports.ingestCourtTicket = require('./agents/courtTicketIngest').ingestCourtTicket;
 exports.ingestTestPushNotification = require('./agents/testPushNotification').ingestTestPushNotification;
+exports.recordTestPushReceipt = require('./agents/testPushNotification').recordTestPushReceipt;

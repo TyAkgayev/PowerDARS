@@ -21,7 +21,7 @@ function daysUntil(dateStr) {
   return Math.round((target - today) / 86400000);
 }
 
-async function sendToUserTokens(uid, notification) {
+async function sendToUserTokens(uid, notification, options = {}) {
   const tokensSnap = await db.collection('users').doc(uid).collection('pushTokens').get();
   const tokenLookupCompletedAtMs = Date.now();
   if (tokensSnap.empty) {
@@ -38,7 +38,7 @@ async function sendToUserTokens(uid, notification) {
   // Every token receiving this logical push shares the same notification tag.
   // If a device has duplicate subscriptions, the browser replaces the first
   // notification with the next instead of displaying the same alert twice.
-  const notificationId = randomUUID();
+  const notificationId = options.notificationId || randomUUID();
   let successCount = 0;
   let failureCount = 0;
   let fcmSendStartedAtMs = null;
@@ -47,14 +47,21 @@ async function sendToUserTokens(uid, notification) {
   for (let offset = 0; offset < tokensSnap.docs.length; offset += 500) {
     const docs = tokensSnap.docs.slice(offset, offset + 500);
     if (fcmSendStartedAtMs === null) fcmSendStartedAtMs = Date.now();
-    const resp = await admin.messaging().sendEachForMulticast({
+    const message = {
       tokens: docs.map(d => d.id),
-      notification,
-      data: { notificationId },
-      webpush: {
-        notification: { tag: `powersync-${notificationId}`, renotify: false },
+      data: {
+        notificationId,
+        ...(options.testPushRequestId ? { testPushRequestId: options.testPushRequestId } : {}),
+        ...(options.dataOnly ? { title: notification.title || '', body: notification.body || '' } : {}),
       },
-    });
+      ...(!options.dataOnly ? {
+        notification,
+        webpush: {
+          notification: { tag: `powersync-${notificationId}`, renotify: false },
+        },
+      } : {}),
+    };
+    const resp = await admin.messaging().sendEachForMulticast(message);
     fcmResponseAtMs = Date.now();
     successCount += resp.successCount;
     failureCount += resp.failureCount;
