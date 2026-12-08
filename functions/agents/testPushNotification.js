@@ -1,5 +1,6 @@
 const { onRequest } = require('firebase-functions/v2/https');
 const cors = require('cors')({ origin: true });
+const { randomUUID } = require('crypto');
 const { db } = require('../lib/common');
 const { sendToUserTokens } = require('../lib/push');
 
@@ -27,6 +28,8 @@ function readNotification(body) {
 exports.ingestTestPushNotification = onRequest(
   { cors: true, invoker: 'public', region: 'us-central1' },
   async (req, res) => {
+    const requestReceivedAtMs = Date.now();
+    const requestId = randomUUID();
     cors(req, res, async () => {
       if (req.method !== 'POST') return res.status(405).json({ error: 'Use POST.' });
 
@@ -43,13 +46,49 @@ exports.ingestTestPushNotification = onRequest(
         if (owner.empty) return res.status(404).json({ error: 'Notification owner account not found.' });
 
         const result = await sendToUserTokens(owner.docs[0].id, notification);
+        const responseAtMs = Date.now();
+        const fcmAcceptedAt = result.successCount > 0 ? result.fcmResponseAt : null;
+        const diagnostics = {
+          requestId,
+          requestReceivedAt: new Date(requestReceivedAtMs).toISOString(),
+          tokenLookupCompletedAt: result.tokenLookupCompletedAt,
+          fcmSendStartedAt: result.fcmSendStartedAt,
+          fcmResponseAt: result.fcmResponseAt,
+          fcmAcceptedAt,
+          requestToTokenLookupMs: result.tokenLookupCompletedAt
+            ? Date.parse(result.tokenLookupCompletedAt) - requestReceivedAtMs
+            : null,
+          fcmRoundTripMs: result.fcmSendStartedAt && result.fcmResponseAt
+            ? Date.parse(result.fcmResponseAt) - Date.parse(result.fcmSendStartedAt)
+            : null,
+          totalMs: responseAtMs - requestReceivedAtMs,
+          meaning: 'FCM accepted time, not confirmation that a device displayed the notification.',
+        };
+        console.info('Test push timing', {
+          requestId,
+          ...diagnostics,
+          tokenCount: result.tokenCount,
+          successCount: result.successCount,
+          failureCount: result.failureCount,
+        });
         if (result.successCount === 0) {
-          return res.status(400).json({ error: 'No notification was sent. Enable notifications in the app first.', ...result });
+          return res.status(400).json({
+            error: 'No notification was sent. Enable notifications in the app first.',
+            ...result,
+            diagnostics,
+          });
         }
-        return res.json({ ok: true, ...result });
+        return res.json({ ok: true, ...result, diagnostics });
       } catch (err) {
-        console.error('ingestTestPushNotification error:', err.message);
-        return res.status(500).json({ error: 'Unable to send the test notification.' });
+        const failedAtMs = Date.now();
+        const diagnostics = {
+          requestId,
+          requestReceivedAt: new Date(requestReceivedAtMs).toISOString(),
+          failedAt: new Date(failedAtMs).toISOString(),
+          totalMs: failedAtMs - requestReceivedAtMs,
+        };
+        console.error('ingestTestPushNotification error', { ...diagnostics, message: err.message });
+        return res.status(500).json({ error: 'Unable to send the test notification.', diagnostics });
       }
     });
   },

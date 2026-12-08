@@ -23,7 +23,17 @@ function daysUntil(dateStr) {
 
 async function sendToUserTokens(uid, notification) {
   const tokensSnap = await db.collection('users').doc(uid).collection('pushTokens').get();
-  if (tokensSnap.empty) return { successCount: 0, failureCount: 0 };
+  const tokenLookupCompletedAtMs = Date.now();
+  if (tokensSnap.empty) {
+    return {
+      tokenCount: 0,
+      successCount: 0,
+      failureCount: 0,
+      tokenLookupCompletedAt: new Date(tokenLookupCompletedAtMs).toISOString(),
+      fcmSendStartedAt: null,
+      fcmResponseAt: null,
+    };
+  }
 
   // Every token receiving this logical push shares the same notification tag.
   // If a device has duplicate subscriptions, the browser replaces the first
@@ -31,9 +41,12 @@ async function sendToUserTokens(uid, notification) {
   const notificationId = randomUUID();
   let successCount = 0;
   let failureCount = 0;
+  let fcmSendStartedAtMs = null;
+  let fcmResponseAtMs = null;
   // FCM accepts up to 500 tokens per multicast.
   for (let offset = 0; offset < tokensSnap.docs.length; offset += 500) {
     const docs = tokensSnap.docs.slice(offset, offset + 500);
+    if (fcmSendStartedAtMs === null) fcmSendStartedAtMs = Date.now();
     const resp = await admin.messaging().sendEachForMulticast({
       tokens: docs.map(d => d.id),
       notification,
@@ -42,6 +55,7 @@ async function sendToUserTokens(uid, notification) {
         notification: { tag: `powersync-${notificationId}`, renotify: false },
       },
     });
+    fcmResponseAtMs = Date.now();
     successCount += resp.successCount;
     failureCount += resp.failureCount;
     await Promise.all(resp.responses.map((r, i) => {
@@ -51,7 +65,14 @@ async function sendToUserTokens(uid, notification) {
       return null;
     }));
   }
-  return { successCount, failureCount };
+  return {
+    tokenCount: tokensSnap.docs.length,
+    successCount,
+    failureCount,
+    tokenLookupCompletedAt: new Date(tokenLookupCompletedAtMs).toISOString(),
+    fcmSendStartedAt: new Date(fcmSendStartedAtMs).toISOString(),
+    fcmResponseAt: new Date(fcmResponseAtMs).toISOString(),
+  };
 }
 
 module.exports = { daysUntil, sendToUserTokens };
