@@ -3,6 +3,7 @@
 // registration (users/{uid}/pushTokens, written by
 // src/utils/pushNotifications.js) receives pushes from every job below.
 const { admin, db } = require('./common');
+const { randomUUID } = require('crypto');
 
 const UNREGISTERED_TOKEN_ERRORS = new Set([
   'messaging/registration-token-not-registered',
@@ -24,12 +25,23 @@ async function sendToUserTokens(uid, notification) {
   const tokensSnap = await db.collection('users').doc(uid).collection('pushTokens').get();
   if (tokensSnap.empty) return { successCount: 0, failureCount: 0 };
 
+  // Every token receiving this logical push shares the same notification tag.
+  // If a device has duplicate subscriptions, the browser replaces the first
+  // notification with the next instead of displaying the same alert twice.
+  const notificationId = randomUUID();
   let successCount = 0;
   let failureCount = 0;
   // FCM accepts up to 500 tokens per multicast.
   for (let offset = 0; offset < tokensSnap.docs.length; offset += 500) {
     const docs = tokensSnap.docs.slice(offset, offset + 500);
-    const resp = await admin.messaging().sendEachForMulticast({ tokens: docs.map(d => d.id), notification });
+    const resp = await admin.messaging().sendEachForMulticast({
+      tokens: docs.map(d => d.id),
+      notification,
+      data: { notificationId },
+      webpush: {
+        notification: { tag: `powersync-${notificationId}`, renotify: false },
+      },
+    });
     successCount += resp.successCount;
     failureCount += resp.failureCount;
     await Promise.all(resp.responses.map((r, i) => {

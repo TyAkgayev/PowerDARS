@@ -107,12 +107,21 @@ export async function listenForForegroundMessages() {
       const messaging = getMessaging(firebaseApp);
       onMessage(messaging, async payload => {
         const { title, body } = payload.notification || {};
+        const notificationId = payload.data?.notificationId;
         try {
           const registration = await navigator.serviceWorker.getRegistration();
           if (registration) {
-            await registration.showNotification(title || 'PowerSync', { body: body || '', icon: '/favicon.ico' });
+            await registration.showNotification(title || 'PowerSync', {
+              body: body || '',
+              icon: '/favicon.ico',
+              ...(notificationId ? { tag: `powersync-${notificationId}`, renotify: false } : {}),
+            });
           } else {
-            new Notification(title || 'PowerSync', { body: body || '', icon: '/favicon.ico' });
+            new Notification(title || 'PowerSync', {
+              body: body || '',
+              icon: '/favicon.ico',
+              ...(notificationId ? { tag: `powersync-${notificationId}`, renotify: false } : {}),
+            });
           }
         } catch {
           // A browser notification failure must not break the running app.

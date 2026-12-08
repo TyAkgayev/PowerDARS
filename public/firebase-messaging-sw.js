@@ -23,5 +23,8 @@ messaging.onBackgroundMessage((payload) => {
   self.registration.showNotification(title || 'PowerSync', {
     body: body || '',
     icon: '/favicon.ico',
+    ...(payload.data?.notificationId
+      ? { tag: `powersync-${payload.data.notificationId}`, renotify: false }
+      : {}),
   });
 });
