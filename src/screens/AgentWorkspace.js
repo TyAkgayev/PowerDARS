@@ -1,29 +1,70 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet,
-  Text, TextInput, TouchableOpacity, View,
+  Text, TextInput, TouchableOpacity, View, ActivityIndicator, Linking,
 } from 'react-native';
 import { useAuth } from '../context/AuthContext';
+import { auth } from '../config/firebase';
+
+const API_BASE = 'https://agent-swarm-api-4sau.onrender.com';
+const POLL_INTERVAL_MS = 2000;
+const MAX_POLL_ATTEMPTS = 180;
 
 const COLORS = {
   blue: '#4361EE', paleBlue: '#EEF2FF', ink: '#172033', muted: '#6B7280',
   faint: '#9CA3AF', border: '#E6EAF2', canvas: '#F7F8FC', white: '#FFFFFF',
 };
 
-const storageKey = uid => `powersync_agent_workspace_v1_${uid}`;
-
-function readWorkspace(uid) {
-  try {
-    const raw = globalThis.localStorage?.getItem(storageKey(uid));
-    const parsed = raw ? JSON.parse(raw) : [];
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+async function agentApi(path, options = {}) {
+  const token = await auth.currentUser?.getIdToken();
+  if (!token) throw new Error('You must be signed in to use agents.');
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: {
+      Authorization: `Bearer ${token}`,
+      'Content-Type': 'application/json',
+      ...(options.headers || {}),
+    },
+  });
+  let data = {};
+  try { data = await response.json(); } catch { /* Keep a useful HTTP error below. */ }
+  if (!response.ok) throw new Error(data.error || data.message || `Request failed (${response.status})`);
+  return data;
 }
 
-function makeId() {
-  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`;
+function arrayFrom(data, key) {
+  if (Array.isArray(data)) return data;
+  if (Array.isArray(data?.[key])) return data[key];
+  if (Array.isArray(data?.data?.[key])) return data.data[key];
+  return [];
+}
+
+function normalizeAgent(agent) {
+  const id = agent.agent_id || agent.id;
+  return {
+    ...agent,
+    id: String(id),
+    name: agent.name || 'Untitled agent',
+    instructions: agent.instructions || '',
+    messages: Array.isArray(agent.messages) ? agent.messages.map(normalizeMessage) : [],
+  };
+}
+
+function normalizeMessage(message, index = 0) {
+  const createdAt = message.created_at || message.createdAt || message.timestamp || new Date().toISOString();
+  return {
+    ...message,
+    id: String(message.message_id || message.id || `server-${index}-${createdAt}`),
+    role: message.role === 'assistant' ? 'assistant' : message.role === 'system' ? 'note' : 'user',
+    text: String(message.content ?? message.text ?? message.message ?? ''),
+    createdAt,
+    status: message.status,
+    runId: message.run_id || message.runId,
+  };
+}
+
+function responseMessages(data) {
+  return arrayFrom(data, 'messages').map(normalizeMessage);
 }
 
 function initials(name) {
@@ -37,7 +78,7 @@ function timeLabel(value) {
   return date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
-function CreateAgentModal({ visible, onClose, onCreate }) {
+function CreateAgentModal({ visible, onClose, onCreate, creating }) {
   const [name, setName] = useState('');
   const [instructions, setInstructions] = useState('');
   const [error, setError] = useState('');
@@ -55,8 +96,7 @@ function CreateAgentModal({ visible, onClose, onCreate }) {
       setError('Give your agent a name to continue.');
       return;
     }
-    onCreate(name.trim(), instructions.trim());
-    onClose();
+    onCreate(name.trim(), instructions.trim(), setError);
   };
 
   return (
@@ -100,9 +140,8 @@ function CreateAgentModal({ visible, onClose, onCreate }) {
               <TouchableOpacity accessibilityRole="button" onPress={onClose} style={styles.cancelButton}>
                 <Text style={styles.cancelText}>Cancel</Text>
               </TouchableOpacity>
-              <TouchableOpacity accessibilityRole="button" onPress={create} style={styles.createButton}>
-                <Text style={styles.createButtonText}>Create agent</Text>
-                <Text style={styles.createButtonArrow}>→</Text>
+              <TouchableOpacity accessibilityRole="button" disabled={creating} onPress={create} style={[styles.createButton, creating && styles.disabledButton]}>
+                {creating ? <ActivityIndicator size="small" color={COLORS.white} /> : <><Text style={styles.createButtonText}>Create agent</Text><Text style={styles.createButtonArrow}>→</Text></>}
               </TouchableOpacity>
             </View>
           </View>
@@ -153,11 +192,11 @@ function MessageBubble({ message }) {
     <View style={[styles.messageRow, isUser && styles.messageRowUser]}>
       {!isUser && <View style={styles.messageAvatar}><Text style={styles.messageAvatarText}>✦</Text></View>}
       <View style={[styles.messageColumn, isUser && styles.messageColumnUser]}>
-        {!isUser && <Text style={styles.messageAuthor}>Agent preview</Text>}
+        {!isUser && <Text style={styles.messageAuthor}>Agent</Text>}
         <View style={[styles.messageBubble, isUser ? styles.userBubble : styles.agentBubble]}>
           <Text style={[styles.messageText, isUser && styles.userMessageText]}>{message.text}</Text>
         </View>
-        <Text style={[styles.messageTime, isUser && styles.messageTimeUser]}>{timeLabel(message.createdAt)}</Text>
+        <Text style={[styles.messageTime, isUser && styles.messageTimeUser]}>{message.status === 'queued' ? 'Queued' : message.status === 'running' ? 'Working…' : message.status === 'failed' ? 'Failed' : message.status === 'awaiting_user_control' ? 'Needs your attention' : timeLabel(message.createdAt)}</Text>
       </View>
     </View>
   );
@@ -166,29 +205,37 @@ function MessageBubble({ message }) {
 export default function AgentWorkspace({ isMobile }) {
   const { uid } = useAuth();
   const [agents, setAgents] = useState([]);
-  const [loadedUid, setLoadedUid] = useState(null);
   const [selectedAgentId, setSelectedAgentId] = useState(null);
   const [showCreate, setShowCreate] = useState(false);
   const [draftMessage, setDraftMessage] = useState('');
   const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [sending, setSending] = useState(false);
+  const [pageError, setPageError] = useState('');
+  const [control, setControl] = useState(null);
+  const [resumeNote, setResumeNote] = useState('I finished signing in.');
+  const [resuming, setResuming] = useState(false);
+  const [pollKey, setPollKey] = useState(0);
   const messagesRef = useRef(null);
 
   useEffect(() => {
-    if (!uid) return;
-    const saved = readWorkspace(uid);
-    setAgents(saved);
-    setSelectedAgentId(saved[0]?.id || null);
-    setLoadedUid(uid);
+    let active = true;
+    setAgents([]);
+    setSelectedAgentId(null);
+    setPageError('');
+    if (!uid) return undefined;
+    setLoading(true);
+    agentApi('/agents').then(data => {
+      if (!active) return;
+      const list = arrayFrom(data, 'agents').map(normalizeAgent);
+      setAgents(list);
+      setSelectedAgentId(list[0]?.id || null);
+    }).catch(error => {
+      if (active) setPageError(error.message || 'Unable to load agents.');
+    }).finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
   }, [uid]);
-
-  useEffect(() => {
-    if (!uid || loadedUid !== uid) return;
-    try {
-      globalThis.localStorage?.setItem(storageKey(uid), JSON.stringify(agents));
-    } catch {
-      // The workspace remains usable for this session when storage is unavailable.
-    }
-  }, [agents, loadedUid, uid]);
 
   const selectedAgent = agents.find(agent => agent.id === selectedAgentId) || null;
   const filteredAgents = useMemo(() => {
@@ -197,36 +244,133 @@ export default function AgentWorkspace({ isMobile }) {
     return agents.filter(agent => `${agent.name} ${agent.instructions || ''}`.toLowerCase().includes(query));
   }, [agents, search]);
 
-  const createAgent = (name, instructions) => {
-    const now = new Date().toISOString();
-    const agent = {
-      id: makeId(), name, instructions, createdAt: now, updatedAt: now,
-      messages: [{
-        id: makeId(), role: 'note',
-        text: 'Your agent is set up in preview mode. Connect an API to enable live replies.',
-        createdAt: now,
-      }],
-    };
-    setAgents(current => [agent, ...current]);
-    setSelectedAgentId(agent.id);
-    setDraftMessage('');
+  useEffect(() => {
+    if (!uid || !selectedAgentId) return undefined;
+    let active = true;
+    agentApi(`/agents/${encodeURIComponent(selectedAgentId)}/messages`).then(data => {
+      if (!active) return;
+      const incoming = responseMessages(data);
+      setAgents(current => current.map(agent => {
+        if (agent.id !== selectedAgentId) return agent;
+        const byId = new Map((agent.messages || []).map(message => [message.id, message]));
+        incoming.forEach(message => byId.set(message.id, { ...byId.get(message.id), ...message, localPending: false }));
+        return { ...agent, messages: [...byId.values()].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)) };
+      }));
+    }).catch(error => { if (active) setPageError(error.message || 'Unable to load this conversation.'); });
+    return () => { active = false; };
+  }, [uid, selectedAgentId, pollKey]);
+
+  const createAgent = async (name, instructions, reportError) => {
+    setCreating(true);
+    setPageError('');
+    try {
+      const data = await agentApi('/agents', { method: 'POST', body: JSON.stringify({ name, instructions }) });
+      const created = normalizeAgent(data.agent || data.data?.agent || data);
+      if (!created.id || created.id === 'undefined') throw new Error('The server did not return an agent ID.');
+      setAgents(current => [created, ...current.filter(agent => agent.id !== created.id)]);
+      setSelectedAgentId(created.id);
+      setDraftMessage('');
+      setShowCreate(false);
+    } catch (error) {
+      reportError(error.message || 'Unable to create agent.');
+    } finally { setCreating(false); }
   };
 
-  const sendMessage = () => {
+  const sendMessage = async () => {
     const text = draftMessage.trim();
-    if (!text || !selectedAgent) return;
+    if (!text || !selectedAgent || sending) return;
     const now = new Date().toISOString();
-    const userMessage = { id: makeId(), role: 'user', text, createdAt: now };
-    const previewReply = {
-      id: makeId(), role: 'assistant',
-      text: `Preview reply — your message is saved on this device. ${selectedAgent.name} will give a live response after its API is connected.`,
-      createdAt: now,
-    };
+    const localId = `local-${Date.now()}`;
+    const userMessage = { id: localId, role: 'user', text, createdAt: now, status: 'queued', localPending: true };
     setAgents(current => current.map(agent => agent.id === selectedAgent.id
-      ? { ...agent, messages: [...(agent.messages || []), userMessage, previewReply], updatedAt: now }
+      ? { ...agent, messages: [...(agent.messages || []), userMessage], updatedAt: now }
       : agent));
     setDraftMessage('');
+    setSending(true);
+    setPageError('');
     requestAnimationFrame(() => messagesRef.current?.scrollToEnd({ animated: true }));
+    try {
+      const data = await agentApi(`/agents/${encodeURIComponent(selectedAgent.id)}/messages`, {
+        method: 'POST', body: JSON.stringify({ content: text }),
+      });
+      const sent = normalizeMessage({ ...data, message_id: data.message_id, content: text, role: 'user', created_at: now });
+      setAgents(current => current.map(agent => agent.id !== selectedAgent.id ? agent : {
+        ...agent,
+        messages: (agent.messages || []).map(message => message.id === localId ? { ...sent, localPending: false } : message),
+      }));
+      setPollKey(key => key + 1);
+    } catch (error) {
+      setAgents(current => current.map(agent => agent.id !== selectedAgent.id ? agent : {
+        ...agent, messages: (agent.messages || []).map(message => message.id === localId ? { ...message, status: 'failed', error: error.message } : message),
+      }));
+      setPageError(error.message || 'Unable to send your message.');
+    } finally { setSending(false); }
+  };
+
+  const pending = (selectedAgent?.messages || []).find(message => message.role === 'user' && message.runId && ['queued', 'running', 'awaiting_user_control'].includes(message.status));
+  useEffect(() => {
+    if (!uid || !selectedAgentId || !pending?.runId) return undefined;
+    if (pending.status === 'awaiting_user_control' && control?.runId === pending.runId) return undefined;
+    let active = true;
+    let attempts = 0;
+    let timer;
+    const poll = async () => {
+      if (!active) return;
+      attempts += 1;
+      try {
+        const data = await agentApi(`/agents/${encodeURIComponent(selectedAgentId)}/messages`);
+        if (!active) return;
+        const incoming = responseMessages(data);
+        const target = incoming.find(message => message.id === pending.id || message.runId === pending.runId);
+        setAgents(current => current.map(agent => {
+          if (agent.id !== selectedAgentId) return agent;
+          const byId = new Map((agent.messages || []).map(message => [message.id, message]));
+          if (target) {
+            const existing = byId.get(target.id) || byId.get(pending.id);
+            if (existing && existing.id !== target.id) byId.delete(existing.id);
+            byId.set(target.id, { ...existing, ...target, localPending: false });
+          }
+          incoming.forEach(message => byId.set(message.id, { ...byId.get(message.id), ...message, localPending: false }));
+          return { ...agent, messages: [...byId.values()].sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt)) };
+        }));
+        if (target?.status === 'awaiting_user_control' && target.runId) {
+          const data = await agentApi(`/runs/${encodeURIComponent(target.runId)}/control`);
+          if (!active) return;
+          const url = data.desktop_url || data.desktopUrl;
+          if (!url || !/^https:\/\//i.test(url)) throw new Error('The agent returned an invalid desktop link.');
+          setControl({ runId: target.runId, url });
+          return;
+        }
+        const complete = ['completed', 'failed'].includes(target?.status) && (target?.status === 'failed' || incoming.some(message => message.role === 'assistant'));
+        if (!complete && attempts < MAX_POLL_ATTEMPTS) timer = setTimeout(poll, POLL_INTERVAL_MS);
+        else if (!complete && attempts >= MAX_POLL_ATTEMPTS) setPageError('This reply is taking longer than expected. Select the agent again to resume checking.');
+      } catch (error) {
+        if (active) {
+          setPageError(error.message || 'Unable to check the agent reply.');
+          if (attempts < MAX_POLL_ATTEMPTS) timer = setTimeout(poll, POLL_INTERVAL_MS * 2);
+        }
+      }
+    };
+    timer = setTimeout(poll, POLL_INTERVAL_MS);
+    return () => { active = false; clearTimeout(timer); };
+  }, [uid, selectedAgentId, pending?.id, pending?.runId, pending?.status, pollKey, control?.runId]);
+
+  const resumeControl = async () => {
+    if (!control) return;
+    setResuming(true);
+    setPageError('');
+    try {
+      await agentApi(`/runs/${encodeURIComponent(control.runId)}/resume`, {
+        method: 'POST', body: JSON.stringify({ note: resumeNote.trim() || 'I finished signing in.' }),
+      });
+      setAgents(current => current.map(agent => agent.id !== selectedAgentId ? agent : {
+        ...agent,
+        messages: agent.messages.map(message => message.runId === control.runId ? { ...message, status: 'running' } : message),
+      }));
+      setControl(null);
+      setPollKey(key => key + 1);
+    } catch (error) { setPageError(error.message || 'Unable to resume the agent.'); }
+    finally { setResuming(false); }
   };
 
   const showChat = !isMobile || !!selectedAgent;
@@ -256,7 +400,9 @@ export default function AgentWorkspace({ isMobile }) {
             />
           )}
 
-          {filteredAgents.length ? (
+          {loading ? (
+            <View style={styles.listState}><ActivityIndicator color={COLORS.blue} /><Text style={styles.stateText}>Connecting to your agents…</Text><Text style={styles.stateHint}>The service may take a minute to wake up.</Text></View>
+          ) : filteredAgents.length ? (
             <ScrollView style={styles.agentList} keyboardShouldPersistTaps="handled">
               {filteredAgents.map(agent => (
                 <AgentListItem
@@ -270,9 +416,9 @@ export default function AgentWorkspace({ isMobile }) {
           ) : (
             <View style={styles.listEmpty}>
               <View style={styles.emptyIllustration}><Text style={styles.emptySparkle}>✦</Text></View>
-              <Text style={styles.emptyTitle}>{search ? 'No matches' : 'Your workspace starts here'}</Text>
-              <Text style={styles.emptyCopy}>{search ? 'Try a different search.' : 'Create an agent for the things you want help with.'}</Text>
-              {!search && (
+              <Text style={styles.emptyTitle}>{search ? 'No matches' : pageError ? 'Could not load your agents' : 'Your workspace starts here'}</Text>
+              <Text style={styles.emptyCopy}>{search ? 'Try a different search.' : pageError || 'Create an agent for the things you want help with.'}</Text>
+              {!search && !pageError && (
                 <TouchableOpacity onPress={() => setShowCreate(true)} style={styles.emptyCreateButton}>
                   <Text style={styles.emptyCreateText}>Create your first agent</Text>
                 </TouchableOpacity>
@@ -295,9 +441,9 @@ export default function AgentWorkspace({ isMobile }) {
                 <View style={styles.chatHeaderAvatar}><Text style={styles.chatHeaderAvatarText}>{initials(selectedAgent.name)}</Text></View>
                 <View style={styles.chatHeaderInfo}>
                   <Text style={styles.chatAgentName}>{selectedAgent.name}</Text>
-                  <View style={styles.connectionRow}><View style={styles.pendingDot} /><Text style={styles.connectionText}>API connection pending</Text></View>
+                  <View style={styles.connectionRow}><View style={[styles.pendingDot, styles.connectedDot]} /><Text style={styles.connectionText}>Connected</Text></View>
                 </View>
-                <View style={styles.pendingBadge}><Text style={styles.pendingBadgeText}>Preview</Text></View>
+                <TouchableOpacity accessibilityRole="button" onPress={() => setPollKey(key => key + 1)} style={styles.refreshButton}><Text style={styles.refreshText}>Refresh</Text></TouchableOpacity>
               </View>
 
               {!!selectedAgent.instructions && (
@@ -306,10 +452,16 @@ export default function AgentWorkspace({ isMobile }) {
                 </View>
               )}
 
-              <View style={styles.previewBanner}>
-                <Text style={styles.previewIcon}>✦</Text>
-                <Text style={styles.previewText}>Preview mode · Messages stay in this browser. Live replies will work after the API is connected.</Text>
-              </View>
+              {!!pending && <View style={styles.statusBanner}><ActivityIndicator size="small" color={COLORS.blue} /><Text style={styles.statusBannerText}>Waiting for your agent… This can take a minute if it’s waking up.</Text></View>}
+              {!!pageError && <View accessibilityRole="alert" style={styles.errorBanner}><Text style={styles.errorBannerText}>{pageError}</Text></View>}
+              {!!control && <View style={styles.controlPanel}>
+                <Text style={styles.controlTitle}>The agent needs you to take control</Text>
+                <Text style={styles.controlCopy}>Finish the requested step in the browser, then resume the agent.</Text>
+                {Platform.OS === 'web' ? <iframe title="Agent desktop" src={control.url} style={{ width: '100%', height: 360, border: '1px solid #E6EAF2', borderRadius: 10, background: '#fff' }} /> : null}
+                <TouchableOpacity onPress={() => Linking.openURL(control.url)} style={styles.openDesktop}><Text style={styles.openDesktopText}>Open desktop in browser ↗</Text></TouchableOpacity>
+                <TextInput value={resumeNote} onChangeText={setResumeNote} placeholder="What did you finish?" placeholderTextColor={COLORS.faint} style={styles.resumeInput} />
+                <TouchableOpacity disabled={resuming} onPress={resumeControl} style={[styles.resumeButton, resuming && styles.disabledButton]}>{resuming ? <ActivityIndicator color={COLORS.white} /> : <Text style={styles.resumeButtonText}>I’m finished — resume agent</Text>}</TouchableOpacity>
+              </View>}
 
               <ScrollView
                 ref={messagesRef}
@@ -338,14 +490,14 @@ export default function AgentWorkspace({ isMobile }) {
                     accessibilityRole="button"
                     accessibilityLabel="Send message"
                     accessibilityState={{ disabled: !draftMessage.trim() }}
-                    disabled={!draftMessage.trim()}
+                    disabled={!draftMessage.trim() || sending}
                     onPress={sendMessage}
-                    style={[styles.sendButton, !draftMessage.trim() && styles.sendButtonDisabled]}
+                    style={[styles.sendButton, (!draftMessage.trim() || sending) && styles.sendButtonDisabled]}
                   >
-                    <Text style={styles.sendButtonText}>↑</Text>
+                    {sending ? <ActivityIndicator size="small" color={COLORS.white} /> : <Text style={styles.sendButtonText}>↑</Text>}
                   </TouchableOpacity>
                 </View>
-                <Text style={styles.composerHint}>Enter a message to preview the conversation flow</Text>
+                <Text style={styles.composerHint}>Messages are sent securely with your signed-in account.</Text>
               </View>
             </>
           ) : (
@@ -361,7 +513,7 @@ export default function AgentWorkspace({ isMobile }) {
         </View>
       )}
 
-      <CreateAgentModal visible={showCreate} onClose={() => setShowCreate(false)} onCreate={createAgent} />
+      <CreateAgentModal visible={showCreate} onClose={() => setShowCreate(false)} onCreate={createAgent} creating={creating} />
     </View>
   );
 }
@@ -391,6 +543,9 @@ const styles = StyleSheet.create({
   agentItemPreview: { fontSize: 11, color: COLORS.muted, marginTop: 4 },
   selectedMark: { width: 5, height: 5, borderRadius: 3, backgroundColor: COLORS.blue },
   listEmpty: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 18 },
+  listState: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 20, gap: 8 },
+  stateText: { color: COLORS.ink, fontSize: 13, fontWeight: '700', textAlign: 'center' },
+  stateHint: { color: COLORS.muted, fontSize: 11, textAlign: 'center' },
   emptyIllustration: { width: 58, height: 58, borderRadius: 20, backgroundColor: COLORS.paleBlue, alignItems: 'center', justifyContent: 'center', marginBottom: 14 },
   emptySparkle: { fontSize: 27, color: COLORS.blue },
   emptyTitle: { color: COLORS.ink, fontSize: 15, fontWeight: '700', textAlign: 'center' },
@@ -408,14 +563,29 @@ const styles = StyleSheet.create({
   chatAgentName: { color: COLORS.ink, fontSize: 15, fontWeight: '700' },
   connectionRow: { flexDirection: 'row', alignItems: 'center', gap: 6, marginTop: 3 },
   pendingDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#F2B544' },
+  connectedDot: { backgroundColor: '#22C55E' },
   connectionText: { color: COLORS.muted, fontSize: 11 },
   pendingBadge: { backgroundColor: '#FFF6DF', borderRadius: 20, paddingHorizontal: 9, paddingVertical: 5 },
   pendingBadgeText: { color: '#9A701D', fontSize: 10, fontWeight: '700' },
+  refreshButton: { paddingHorizontal: 11, paddingVertical: 7, borderRadius: 9, backgroundColor: '#F3F5FA' },
+  refreshText: { color: COLORS.muted, fontSize: 11, fontWeight: '700' },
   instructionsBar: { backgroundColor: '#FBFCFE', borderBottomWidth: 1, borderBottomColor: '#F0F2F6', paddingHorizontal: 20, paddingVertical: 10 },
   instructionsBarText: { color: COLORS.muted, fontSize: 12, lineHeight: 17 },
   previewBanner: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 18, marginTop: 14, backgroundColor: '#FFF9E9', borderColor: '#F8E6B2', borderWidth: 1, borderRadius: 10, paddingHorizontal: 11, paddingVertical: 9 },
   previewIcon: { color: '#B78113', fontSize: 14 },
   previewText: { flex: 1, fontSize: 11, lineHeight: 16, color: '#795B1D' },
+  statusBanner: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, marginHorizontal: 18, marginTop: 10, backgroundColor: COLORS.paleBlue, borderRadius: 9, padding: 9 },
+  statusBannerText: { color: '#394A8C', fontSize: 11, flexShrink: 1 },
+  errorBanner: { marginHorizontal: 18, marginTop: 10, backgroundColor: '#FEF2F2', borderWidth: 1, borderColor: '#FECACA', borderRadius: 9, padding: 9 },
+  errorBannerText: { color: '#B91C1C', fontSize: 11 },
+  controlPanel: { marginHorizontal: 18, marginTop: 12, padding: 12, gap: 9, borderWidth: 1, borderColor: '#DCE4FF', borderRadius: 12, backgroundColor: '#FBFCFF' },
+  controlTitle: { color: COLORS.ink, fontSize: 13, fontWeight: '800' },
+  controlCopy: { color: COLORS.muted, fontSize: 11, lineHeight: 16 },
+  resumeInput: { minHeight: 38, borderWidth: 1, borderColor: COLORS.border, borderRadius: 9, paddingHorizontal: 10, color: COLORS.ink, fontSize: 12 },
+  resumeButton: { minHeight: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: COLORS.blue },
+  resumeButtonText: { color: COLORS.white, fontSize: 12, fontWeight: '700' },
+  openDesktop: { padding: 12, borderRadius: 9, backgroundColor: COLORS.paleBlue },
+  openDesktopText: { color: COLORS.blue, fontSize: 12 },
   messagesScroll: { flex: 1 },
   messagesContent: { flexGrow: 1, padding: 20, paddingBottom: 25, gap: 17 },
   messageRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
@@ -463,4 +633,5 @@ const styles = StyleSheet.create({
   createButton: { minHeight: 42, paddingHorizontal: 15, flexDirection: 'row', alignItems: 'center', gap: 8, borderRadius: 10, backgroundColor: COLORS.blue },
   createButtonText: { color: COLORS.white, fontSize: 12, fontWeight: '700' },
   createButtonArrow: { color: COLORS.white, fontSize: 16, lineHeight: 18 },
+  disabledButton: { opacity: 0.7 },
 });
