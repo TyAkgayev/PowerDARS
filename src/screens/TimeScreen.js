@@ -78,6 +78,20 @@ function parseDeadlineInput(value) {
   return isValidDeadline(isoDate) ? isoDate : null;
 }
 
+function formatDeadlineInput(value) {
+  const digits = value.replace(/\D/g, '').slice(0, 8);
+  if (digits.length <= 2) return digits;
+  if (digits.length <= 4) return `${digits.slice(0, 2)}-${digits.slice(2)}`;
+  return `${digits.slice(0, 2)}-${digits.slice(2, 4)}-${digits.slice(4)}`;
+}
+
+function normalizeDeadlineInput(value) {
+  const parsed = parseDeadlineInput(value);
+  if (!parsed) return formatDeadlineInput(value);
+  const [year, month, day] = parsed.split('-');
+  return `${month}-${day}-${year}`;
+}
+
 function formatDeadline(deadline, deadlineTime) {
   if (!deadline || !isValidDeadline(deadline)) return 'Deadline needs review';
   const [year, month, day] = deadline.split('-');
@@ -314,8 +328,9 @@ export default function TimeScreen() {
                   accessibilityLabel="Alert deadline"
                   style={styles.input}
                   value={customDeadline}
-                  onChangeText={setCustomDeadline}
-                  placeholder="MM-DD-YYYY or 101226"
+                  onChangeText={value => setCustomDeadline(formatDeadlineInput(value))}
+                  onBlur={() => setCustomDeadline(value => normalizeDeadlineInput(value))}
+                  placeholder="MM-DD-YYYY"
                   placeholderTextColor="#9CA3AF"
                   maxLength={10}
                   autoCapitalize="none"
