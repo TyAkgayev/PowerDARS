@@ -293,12 +293,12 @@ export default function AgentsScreen() {
       <View style={[s.content, isMobile && s.contentMobile]}>
         <View style={s.header}>
           <View style={s.headerCopy}>
-            <Text style={s.title}>Agents</Text>
-            <Text style={s.subtitle}>Create a workspace for the agents you want to work with.</Text>
+            <Text style={s.title}>Swarm</Text>
+            <Text style={s.subtitle}>Organize projects, specialist bots, and the work they do together.</Text>
           </View>
           <View style={s.viewSwitch}>
             {[
-              { id: 'workspace', label: 'My agents' },
+              { id: 'workspace', label: 'Assignments' },
               { id: 'automations', label: 'Automations' },
             ].map(item => (
               <TouchableOpacity

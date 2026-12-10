@@ -9,7 +9,7 @@ const NAV = [
   { id: 'time',      label: 'Time',     icon: '⏳' },
   { id: 'work',      label: 'Work',     icon: '💼' },
   { id: 'spending',  label: 'Spend',    icon: '💳' },
-  { id: 'agents',    label: 'Agents',   icon: '🤖' },
+  { id: 'agents',    label: 'Swarm',    icon: '🤖' },
   { id: 'rn',        label: 'RN',       icon: '🏥' },
 ];
 
