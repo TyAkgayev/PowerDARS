@@ -8,7 +8,7 @@ const NAV = [
   { id: 'time',      label: 'Time',     icon: '⏳', image: require('../../assets/navigation/time.jpg') },
   { id: 'work',      label: 'Work',     icon: '💼', image: require('../../assets/navigation/work.jpg') },
   { id: 'spending',  label: 'Spend',    icon: '💳' },
-  { id: 'agents',    label: 'Swarm',    icon: '🤖', image: require('../../assets/navigation/agents.jpg') },
+  { id: 'agents',    label: 'Swarm',    icon: '🤖', image: require('../../assets/navigation/swarm.jpg') },
   { id: 'rn',        label: 'RN',       icon: '🏥' },
 ];
 
