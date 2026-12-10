@@ -692,12 +692,12 @@ export default function AgentWorkspace({ isMobile }) {
         {!!error && <View accessibilityRole="alert" style={styles.errorBanner}><Text style={styles.errorText}>{error}</Text></View>}
         {isMobile ? <ScrollView style={styles.mobileDetailScroll} contentContainerStyle={styles.mobileDetailContent} keyboardShouldPersistTaps="handled">
           <AssignmentDetails assignment={{ ...selected, localAccounts }} globalAccounts={globalAccounts} onEditBot={openBotForm} onEditAssignment={openEditAssignmentForm} onAddLocal={() => openAccountForm('local')} onRemoveLocal={removeLocalAccount} onManageGlobal={() => setShowAccounts(true)} />
-          <RunPanel assignment={selected} onRun={runAssignment} running={running} onStop={stopAssignment} stopping={stopping} onReplan={replanAssignment} replanning={replanning} messages={messages} messagesLoading={messagesLoading} messageDraft={messageDraft} setMessageDraft={setMessageDraft} onSendMessage={sendAssignmentMessage} sendingMessage={sendingMessage} waitingReply={!!waitingReply} messageStatusHint={messageStatusHint} control={control} resumeNote={resumeNote} setResumeNote={setResumeNote} resumeSwarm={resumeSwarm} resuming={resuming} />
+          <RunPanel assignment={selected} onRun={runAssignment} running={running} onStop={stopAssignment} stopping={stopping} onReplan={replanAssignment} onEditAssignment={openEditAssignmentForm} replanning={replanning} messages={messages} messagesLoading={messagesLoading} messageDraft={messageDraft} setMessageDraft={setMessageDraft} onSendMessage={sendAssignmentMessage} sendingMessage={sendingMessage} waitingReply={!!waitingReply} messageStatusHint={messageStatusHint} control={control} resumeNote={resumeNote} setResumeNote={setResumeNote} resumeSwarm={resumeSwarm} resuming={resuming} />
         </ScrollView> : <View style={styles.detailColumns}>
           <ScrollView style={styles.detailInfoScroll} contentContainerStyle={styles.detailInfoContent}>
             <AssignmentDetails assignment={{ ...selected, localAccounts }} globalAccounts={globalAccounts} onEditBot={openBotForm} onEditAssignment={openEditAssignmentForm} onAddLocal={() => openAccountForm('local')} onRemoveLocal={removeLocalAccount} onManageGlobal={() => setShowAccounts(true)} />
           </ScrollView>
-          <RunPanel assignment={selected} onRun={runAssignment} running={running} onStop={stopAssignment} stopping={stopping} onReplan={replanAssignment} replanning={replanning} messages={messages} messagesLoading={messagesLoading} messageDraft={messageDraft} setMessageDraft={setMessageDraft} onSendMessage={sendAssignmentMessage} sendingMessage={sendingMessage} waitingReply={!!waitingReply} messageStatusHint={messageStatusHint} control={control} resumeNote={resumeNote} setResumeNote={setResumeNote} resumeSwarm={resumeSwarm} resuming={resuming} />
+          <RunPanel assignment={selected} onRun={runAssignment} running={running} onStop={stopAssignment} stopping={stopping} onReplan={replanAssignment} onEditAssignment={openEditAssignmentForm} replanning={replanning} messages={messages} messagesLoading={messagesLoading} messageDraft={messageDraft} setMessageDraft={setMessageDraft} onSendMessage={sendAssignmentMessage} sendingMessage={sendingMessage} waitingReply={!!waitingReply} messageStatusHint={messageStatusHint} control={control} resumeNote={resumeNote} setResumeNote={setResumeNote} resumeSwarm={resumeSwarm} resuming={resuming} />
         </View>}
       </> : <View style={styles.firstAssignment}>
         <View style={styles.firstAssignmentIcon}><Text style={styles.firstAssignmentSparkle}>✦</Text></View>
@@ -791,7 +791,7 @@ function SectionHeader({ title, action, onAction }) {
   return <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>{title}</Text>{!!action && <TouchableOpacity onPress={onAction} style={styles.sectionAction}><Text style={styles.sectionActionText}>{action}</Text></TouchableOpacity>}</View>;
 }
 
-function RunPanel({ assignment, onRun, running, onStop, stopping, onReplan, replanning, messages, messagesLoading, messageDraft, setMessageDraft, onSendMessage, sendingMessage, waitingReply, messageStatusHint, control, resumeNote, setResumeNote, resumeSwarm, resuming }) {
+function RunPanel({ assignment, onRun, running, onStop, stopping, onReplan, onEditAssignment, replanning, messages, messagesLoading, messageDraft, setMessageDraft, onSendMessage, sendingMessage, waitingReply, messageStatusHint, control, resumeNote, setResumeNote, resumeSwarm, resuming }) {
   const status = assignment.status || 'planning';
   const interrupt = assignment.result?.interrupt || {};
   const result = assignment.result;

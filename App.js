@@ -72,7 +72,7 @@ function MainApp() {
       )}
 
       {/* Main content */}
-      <View style={styles.main}>
+      <View style={[styles.main, isMobile && styles.mainMobile]}>
         {renderScreen()}
       </View>
 
@@ -143,6 +143,7 @@ const styles = StyleSheet.create({
     flex: 1,
     overflow: 'hidden',
   },
+  mainMobile: { paddingTop: 40 },
   loading: {
     flex: 1,
     alignItems: 'center',
