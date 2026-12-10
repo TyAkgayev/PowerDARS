@@ -370,34 +370,6 @@ export default function RNScreen() {
         </TouchableOpacity>
       </View>
 
-      <TouchableOpacity
-        style={[s.card, isMobile && s.cardMobile]}
-        onPress={() => setEditVisible(true)}
-        activeOpacity={0.85}
-      >
-        {/* Left: license badge */}
-        <View style={s.badge}>
-          <Text style={s.badgeTitle}>RN</Text>
-          <Text style={s.badgeSub}>{rnProfile.state || '??'}</Text>
-          {rnProfile.compact && (
-            <View style={s.compactTag}>
-              <Text style={s.compactTxt}>COMPACT</Text>
-            </View>
-          )}
-        </View>
-
-        {/* Right: details */}
-        <View style={s.details}>
-          <InfoRow label="License #" value={rnProfile.licenseNumber} />
-          <InfoRow label="Expiration" value={rnProfile.expiration} color={expiryColor} />
-          <InfoRow label="State" value={rnProfile.state} />
-          <View style={r.row}>
-            <Text style={r.label}>Days to Expiry</Text>
-            <Text style={[r.value, { color: expiryColor, fontWeight: '800' }]}>{expiryLabel}</Text>
-          </View>
-        </View>
-      </TouchableOpacity>
-
       <View style={s.documentsSection}>
         <View style={s.documentsHeading}>
           <View><Text style={s.documentsTitle}>Work documents</Text><Text style={s.documentsSubtitle}>Upload and share your work credentials and records.</Text></View>
