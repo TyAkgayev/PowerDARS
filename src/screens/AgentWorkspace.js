@@ -172,25 +172,30 @@ function Sheet({ visible, onClose, children }) {
   </Modal>;
 }
 
-function AssignmentForm({ visible, onClose, onSave, saving, initial }) {
+function AssignmentForm({ visible, onClose, onSave, saving, initial, editing = false }) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [interactionPlan, setInteractionPlan] = useState('');
-  const [bots, setBots] = useState([{ name: 'Coordinator' }]);
+  const [bots, setBots] = useState([{ name: 'Coordinator', bot_id: '' }]);
   const [error, setError] = useState('');
   useEffect(() => {
     if (!visible) return;
     setTitle(initial?.title || '');
-    setDescription(initial?.description || '');
-    setInteractionPlan(initial?.interactionPlan || '');
-    setBots([{ name: 'Coordinator' }]);
+    const parts = (initial?.description || '').split(/\n\nHow the bots should work together: /);
+    setDescription(parts[0] || '');
+    setInteractionPlan(parts[1] || '');
+    setBots(initial?.bots?.length ? initial.bots.map(bot => ({ name: bot.name || '', bot_id: bot.bot_id || bot.id })) : [{ name: 'Coordinator', bot_id: '' }]);
     setError('');
   }, [visible, initial]);
   const submit = () => {
     if (!title.trim()) { setError('Add a name for this assignment.'); return; }
-    const cleanBots = bots.map(bot => bot.name.trim()).filter(Boolean);
+    const cleanBots = bots.filter(bot => bot.name.trim());
     if (!cleanBots.length) { setError('Add at least one bot.'); return; }
-    onSave({ name: title.trim(), description: [description.trim(), interactionPlan.trim() ? `How the bots should work together: ${interactionPlan.trim()}` : ''].filter(Boolean).join('\n\n'), bots: cleanBots.map((name, index) => ({ bot_id: `${name.toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[^a-z]+/, 'bot_').slice(0, 48)}_${index + 1}`, name })) }, setError);
+    const nextBots = cleanBots.map((bot, index) => ({
+      bot_id: bot.bot_id || `${bot.name.toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[^a-z]+/, 'bot_').slice(0, 48)}_${index + 1}`,
+      name: bot.name.trim(),
+    }));
+    onSave({ name: title.trim(), description: [description.trim(), interactionPlan.trim() ? `How the bots should work together: ${interactionPlan.trim()}` : ''].filter(Boolean).join('\n\n'), bots: nextBots }, setError);
   };
   return <Sheet visible={visible} onClose={onClose}>
     <View style={styles.modalTop}>
@@ -198,13 +203,13 @@ function AssignmentForm({ visible, onClose, onSave, saving, initial }) {
       <TouchableOpacity accessibilityLabel="Close" onPress={onClose} style={styles.closeButton}><Text style={styles.closeText}>×</Text></TouchableOpacity>
     </View>
     <Text style={styles.modalTitle}>{initial ? 'Edit assignment' : 'Create an assignment'}</Text>
-    <Text style={styles.modalCopy}>Describe the project and name 1–10 specialist bots. The Swarm API will generate their initial instructions.</Text>
+    <Text style={styles.modalCopy}>{editing ? 'Update the project, orchestration description, or specialist bot list. This replans the existing assignment.' : 'Describe the project and name 1–10 specialist bots. The Swarm API will generate their initial instructions.'}</Text>
     <Field label="Assignment name" value={title} onChangeText={setTitle} placeholder="e.g. Plan my move" maxLength={80} />
     <Field label="What should the swarm accomplish?" value={description} onChangeText={setDescription} placeholder="Describe the outcome you want." multiline />
     <Field label="How should the bots interact?" value={interactionPlan} onChangeText={setInteractionPlan} placeholder="e.g. Research first, have the planner compare options, then have the reviewer check the final recommendation." multiline />
     <Text style={styles.fieldLabel}>Bots · {bots.length} of 10</Text>
-    {bots.map((bot, index) => <View key={index} style={styles.botNameInputRow}><AnimatedBotAvatar avatarId={DEFAULT_BOT_AVATAR} size={34} /><TextInput accessibilityLabel={`Bot ${index + 1} name`} value={bot.name} onChangeText={name => setBots(current => current.map((item, i) => i === index ? { name } : item))} placeholder={index === 0 ? 'e.g. Coordinator' : `Bot ${index + 1}`} placeholderTextColor={C.faint} style={[styles.input, { flex: 1 }]} maxLength={80} />{bots.length > 1 && <TouchableOpacity accessibilityLabel={`Remove bot ${index + 1}`} onPress={() => setBots(current => current.filter((_, i) => i !== index))} style={styles.smallRemove}><Text style={styles.smallRemoveText}>×</Text></TouchableOpacity>}</View>)}
-    {bots.length < 10 && <TouchableOpacity onPress={() => setBots(current => [...current, { name: '' }])} style={styles.localAddButton}><Text style={styles.localAddText}>＋ Add another bot</Text></TouchableOpacity>}
+    {bots.map((bot, index) => <View key={index} style={styles.botNameInputRow}><AnimatedBotAvatar avatarId={DEFAULT_BOT_AVATAR} size={34} /><TextInput accessibilityLabel={`Bot ${index + 1} name`} value={bot.name} onChangeText={name => setBots(current => current.map((item, i) => i === index ? { ...item, name } : item))} placeholder={index === 0 ? 'e.g. Coordinator' : `Bot ${index + 1}`} placeholderTextColor={C.faint} style={[styles.input, { flex: 1 }]} maxLength={80} />{bots.length > 1 && <TouchableOpacity accessibilityLabel={`Remove bot ${index + 1}`} onPress={() => setBots(current => current.filter((_, i) => i !== index))} style={styles.smallRemove}><Text style={styles.smallRemoveText}>×</Text></TouchableOpacity>}</View>)}
+    {bots.length < 10 && <TouchableOpacity onPress={() => setBots(current => [...current, { name: '', bot_id: '' }])} style={styles.localAddButton}><Text style={styles.localAddText}>＋ Add another bot</Text></TouchableOpacity>}
     {!!error && <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>}
     <View style={styles.modalActions}>
       <TouchableOpacity onPress={onClose} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>Cancel</Text></TouchableOpacity>
@@ -296,6 +301,7 @@ export default function AgentWorkspace({ isMobile }) {
   const [running, setRunning] = useState(false);
   const [replanning, setReplanning] = useState(false);
   const [showAssignmentForm, setShowAssignmentForm] = useState(false);
+  const [editingAssignmentMode, setEditingAssignmentMode] = useState(false);
   const [showBotForm, setShowBotForm] = useState(false);
   const [editingBot, setEditingBot] = useState(null);
   const [showAccounts, setShowAccounts] = useState(false);
@@ -390,6 +396,22 @@ export default function AgentWorkspace({ isMobile }) {
     setMessagesLoading(true); pollMessages();
     return () => { active = false; clearTimeout(timer); };
   }, [selectedId, assignmentStatus, waitingReply]);
+
+  const saveAssignmentEdits = async (values, reportError) => {
+    if (!selected || !['ready', 'needs_accounts', 'failed', 'incomplete', 'completed', 'cancelled'].includes(selected.status)) {
+      reportError('Stop the active run before editing this assignment.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const response = await swarmApi(`/assignments/${encodeURIComponent(selected.id)}/replan`, { method: 'POST', body: JSON.stringify(values) });
+      const payload = { ...response, ...(response.assignment || {}) };
+      const latest = normalizeAssignment({ ...selected, ...payload, ...values, assignment_id: selected.id });
+      setAssignments(current => current.map(item => item.id === selected.id ? { ...item, ...latest, id: selected.id, status: payload.status || 'planning', error: payload.error ?? null, suggestions: payload.suggestions || [], missing_accounts: payload.missing_accounts || [], run_id: payload.run_id ?? null } : item));
+      setShowAssignmentForm(false); setEditingAssignmentMode(false); setError('');
+    } catch (e) { reportError(e.message || 'Unable to update this assignment.'); }
+    finally { setBusy(false); }
+  };
 
   const createAssignment = async (values, reportError) => {
     if (!uid) { reportError('Sign in before creating an assignment.'); return; }
@@ -594,7 +616,15 @@ export default function AgentWorkspace({ isMobile }) {
     finally { setResuming(false); }
   };
 
-  const openAssignmentForm = () => setShowAssignmentForm(true);
+  const openAssignmentForm = () => { setEditingAssignmentMode(false); setShowAssignmentForm(true); };
+  const openEditAssignmentForm = () => {
+    if (!selected) return;
+    if (ACTIVE_ASSIGNMENT_STATUSES.includes(selected.status)) {
+      setError('Stop the active run before editing this assignment.');
+      return;
+    }
+    setEditingAssignmentMode(true); setShowAssignmentForm(true);
+  };
   const openBotForm = bot => { setEditingBot(bot || null); setShowBotForm(true); };
   const openAccountForm = scope => { setAccountScope(scope); setShowAccountForm(true); };
   const showAssignmentDetail = !isMobile || !!selected;
@@ -637,11 +667,11 @@ export default function AgentWorkspace({ isMobile }) {
         </View>
         {!!error && <View accessibilityRole="alert" style={styles.errorBanner}><Text style={styles.errorText}>{error}</Text></View>}
         {isMobile ? <ScrollView style={styles.mobileDetailScroll} contentContainerStyle={styles.mobileDetailContent} keyboardShouldPersistTaps="handled">
-          <AssignmentDetails assignment={{ ...selected, localAccounts }} globalAccounts={globalAccounts} onEditBot={openBotForm} onAddLocal={() => openAccountForm('local')} onRemoveLocal={removeLocalAccount} onManageGlobal={() => setShowAccounts(true)} />
+          <AssignmentDetails assignment={{ ...selected, localAccounts }} globalAccounts={globalAccounts} onEditBot={openBotForm} onEditAssignment={openEditAssignmentForm} onAddLocal={() => openAccountForm('local')} onRemoveLocal={removeLocalAccount} onManageGlobal={() => setShowAccounts(true)} />
           <RunPanel assignment={selected} onRun={runAssignment} running={running} onStop={stopAssignment} stopping={stopping} onReplan={replanAssignment} replanning={replanning} messages={messages} messagesLoading={messagesLoading} messageDraft={messageDraft} setMessageDraft={setMessageDraft} onSendMessage={sendAssignmentMessage} sendingMessage={sendingMessage} waitingReply={!!waitingReply} messageStatusHint={messageStatusHint} control={control} resumeNote={resumeNote} setResumeNote={setResumeNote} resumeSwarm={resumeSwarm} resuming={resuming} />
         </ScrollView> : <View style={styles.detailColumns}>
           <ScrollView style={styles.detailInfoScroll} contentContainerStyle={styles.detailInfoContent}>
-            <AssignmentDetails assignment={{ ...selected, localAccounts }} globalAccounts={globalAccounts} onEditBot={openBotForm} onAddLocal={() => openAccountForm('local')} onRemoveLocal={removeLocalAccount} onManageGlobal={() => setShowAccounts(true)} />
+            <AssignmentDetails assignment={{ ...selected, localAccounts }} globalAccounts={globalAccounts} onEditBot={openBotForm} onEditAssignment={openEditAssignmentForm} onAddLocal={() => openAccountForm('local')} onRemoveLocal={removeLocalAccount} onManageGlobal={() => setShowAccounts(true)} />
           </ScrollView>
           <RunPanel assignment={selected} onRun={runAssignment} running={running} onStop={stopAssignment} stopping={stopping} onReplan={replanAssignment} replanning={replanning} messages={messages} messagesLoading={messagesLoading} messageDraft={messageDraft} setMessageDraft={setMessageDraft} onSendMessage={sendAssignmentMessage} sendingMessage={sendingMessage} waitingReply={!!waitingReply} messageStatusHint={messageStatusHint} control={control} resumeNote={resumeNote} setResumeNote={setResumeNote} resumeSwarm={resumeSwarm} resuming={resuming} />
         </View>}
@@ -655,20 +685,20 @@ export default function AgentWorkspace({ isMobile }) {
       </View>}
     </View>}
 
-    <AssignmentForm visible={showAssignmentForm} onClose={() => setShowAssignmentForm(false)} onSave={createAssignment} saving={busy} />
+    <AssignmentForm visible={showAssignmentForm} onClose={() => { setShowAssignmentForm(false); setEditingAssignmentMode(false); }} onSave={editingAssignmentMode ? saveAssignmentEdits : createAssignment} saving={busy} initial={editingAssignmentMode ? selected : null} editing={editingAssignmentMode} />
     <BotForm visible={showBotForm} onClose={() => { setShowBotForm(false); setEditingBot(null); }} onSave={saveBot} saving={busy} initial={editingBot} />
     <AccountForm visible={showAccountForm} onClose={() => setShowAccountForm(false)} onSave={addAccount} saving={busy} scope={accountScope} />
     {accountManager}
   </View>;
 }
 
-function AssignmentDetails({ assignment, globalAccounts, onEditBot, onAddLocal, onRemoveLocal, onManageGlobal }) {
+function AssignmentDetails({ assignment, globalAccounts, onEditBot, onAddLocal, onRemoveLocal, onManageGlobal, onEditAssignment }) {
   const bots = assignment.bots || [];
   const localAccounts = assignment.localAccounts || [];
   const accountReview = assignment.plan?.account_review;
   return <View style={styles.detailsStack}>
     <View style={styles.summaryCard}>
-      <SectionHeader title="Assignment brief" />
+      <SectionHeader title="Assignment brief" action="Edit assignment" onAction={onEditAssignment} />
       <Text style={styles.summaryCopy}>{assignment.description || 'Add a description so the bots know what this project should accomplish.'}</Text>
       <Text style={styles.planLabel}>SWARM STATUS</Text>
       <Text style={styles.planCopy}>{assignment.status || 'planning'}</Text>
@@ -680,10 +710,28 @@ function AssignmentDetails({ assignment, globalAccounts, onEditBot, onAddLocal, 
         <Text selectable style={styles.accountReviewText}>{formatAccountReview(accountReview)}</Text>
       </View>}
     </View>
+    {!!assignment.plan?.nodes?.length && <View style={styles.sectionCard}>
+      <SectionHeader title="Swarm graph" />
+      <Text style={styles.graphCaption}>Generated workflow · {assignment.plan.nodes.length} nodes</Text>
+      <View style={styles.graphNodeList}>{assignment.plan.nodes.map((node, index) => {
+        const nodeId = node.node_id || node.id || node.bot_id || `node-${index}`;
+        const kind = node.type || node.node_type || node.kind || 'bot';
+        const label = node.task || node.bot_name || node.bot_id || node.node_id || node.name || `Step ${index + 1}`;
+        const edges = (assignment.plan.edges || []).filter(edge => (edge.source || edge.from) === nodeId);
+        return <View key={nodeId} style={styles.graphNode}>
+          <View style={styles.graphNodeHeader}><Text style={styles.graphNodeType}>{String(kind).replaceAll('_', ' ')}</Text><Text numberOfLines={2} style={styles.graphNodeLabel}>{label}</Text></View>
+          {!!edges.length && <Text style={styles.graphEdgeText}>{edges.map(edge => {
+            const targetId = edge.target || edge.to;
+            const target = assignment.plan.nodes.find(item => (item.node_id || item.id || item.bot_id) === targetId);
+            return `→ ${target?.task || target?.bot_name || target?.bot_id || targetId || 'next'}${edge.when ? ` · ${edge.when}` : ''}`;
+          }).join('   ')}</Text>}
+        </View>;
+      })}</View>
+    </View>}
     <View style={styles.sectionCard}>
       <SectionHeader title={`Specialist bots · ${bots.length}`} />
       {!bots.length ? <View style={styles.emptySection}><Text style={styles.emptySectionTitle}>No bots were returned</Text><Text style={styles.emptySectionCopy}>Refresh the assignment after planning completes.</Text></View> : bots.map((bot, index) => <View key={bot.id} style={styles.botCard}>
-        <View style={styles.botCardTop}><View style={styles.botAvatarWrap}><AnimatedBotAvatar avatarId={bot.avatarId} size={44} /><View style={styles.botNumber}><Text style={styles.botNumberText}>{String(index + 1).padStart(2, '0')}</Text></View></View><View style={styles.botCardTitleWrap}><Text style={styles.botName}>{bot.name}</Text><Text style={styles.botRole}>{bot.bot_id}</Text></View><TouchableOpacity disabled={!['ready', 'needs_accounts'].includes(assignment.status)} onPress={() => onEditBot(bot)} style={[styles.smallAction, !['ready', 'needs_accounts'].includes(assignment.status) && styles.disabled]}><Text style={styles.smallActionText}>Instructions</Text></TouchableOpacity></View>
+        <View style={styles.botCardTop}><View style={styles.botAvatarWrap}><AnimatedBotAvatar avatarId={bot.avatarId} size={44} /><View style={styles.botNumber}><Text style={styles.botNumberText}>{String(index + 1).padStart(2, '0')}</Text></View></View><View style={styles.botCardTitleWrap}><Text style={styles.botName}>{bot.name}</Text><Text style={styles.botRole}>{bot.bot_id}</Text></View><TouchableOpacity disabled={!['ready', 'needs_accounts', 'failed', 'incomplete', 'completed', 'cancelled'].includes(assignment.status)} onPress={() => onEditBot(bot)} style={[styles.smallAction, !['ready', 'needs_accounts', 'failed', 'incomplete', 'completed', 'cancelled'].includes(assignment.status) && styles.disabled]}><Text style={styles.smallActionText}>Instructions</Text></TouchableOpacity></View>
         {!!bot.instructions && <Text style={styles.botInstructions}>{bot.instructions}</Text>}
         {assignment.progress && (() => {
           const live = getBotProgress(assignment.progress, bot);
@@ -748,11 +796,18 @@ function RunPanel({ assignment, onRun, running, onStop, stopping, onReplan, repl
       </View>)}
     </View>}
     {assignment.missing_accounts?.length > 0 && <View style={styles.chatNotice}><Text style={styles.chatNoticeIcon}>◈</Text><View style={styles.chatNoticeBody}><Text style={styles.chatNoticeText}>Required account access</Text>{assignment.missing_accounts.map((requirement, index) => <Text key={`missing-${index}`} style={styles.chatNoticeDetail}>• {formatMissingAccount(requirement)}</Text>)}</View></View>}
-    {['needs_accounts', 'failed'].includes(status) && <TouchableOpacity onPress={onReplan} disabled={replanning} style={[styles.secondaryButton, styles.replanButton, replanning && styles.disabled]}>{replanning ? <ActivityIndicator color={C.blue} /> : <Text style={styles.replanButtonText}>Retry planning</Text>}</TouchableOpacity>}
+    {['needs_accounts', 'failed'].includes(status) && <View style={styles.planningFeedback}>
+      {!!assignment.error && <View style={styles.errorBanner}><Text style={styles.errorText}>{assignment.error}</Text></View>}
+      {!!assignment.suggestions?.length && <View style={styles.suggestionCard}><Text style={styles.suggestionTitle}>Suggestions</Text>{assignment.suggestions.map((suggestion, index) => <Text key={`suggestion-${index}`} style={styles.suggestionText}>• {suggestion}</Text>)}</View>}
+      <View style={styles.planningActions}>
+        <TouchableOpacity onPress={onReplan} disabled={replanning} style={[styles.secondaryButton, styles.replanButton, replanning && styles.disabled]}>{replanning ? <ActivityIndicator color={C.blue} /> : <Text style={styles.replanButtonText}>Retry planning</Text>}</TouchableOpacity>
+        <TouchableOpacity onPress={onEditAssignment} style={styles.editPromptButton}><Text style={styles.editPromptText}>Edit prompt</Text></TouchableOpacity>
+      </View>
+    </View>}
     {status === 'ready' && <TouchableOpacity onPress={onRun} disabled={running} style={[styles.primaryButton, running && styles.disabled]}>{running ? <ActivityIndicator color={C.white} /> : <Text style={styles.primaryButtonText}>Run assignment</Text>}</TouchableOpacity>}
     {['completed', 'incomplete'].includes(status) && <TouchableOpacity onPress={onRun} disabled={running} style={[styles.primaryButton, running && styles.disabled]}>{running ? <ActivityIndicator color={C.white} /> : <Text style={styles.primaryButtonText}>Rerun assignment</Text>}</TouchableOpacity>}
     {['planning', 'queued', 'running'].includes(status) && <View style={styles.loadingBox}><ActivityIndicator color={C.blue} /><Text style={styles.loadingText}>{status === 'planning' ? 'Generating the swarm plan…' : 'The swarm is working…'}</Text></View>}
-    {!!assignment.error && <View style={styles.errorBanner}><Text style={styles.errorText}>{assignment.error}</Text></View>}
+
     {!!output && <ScrollView style={styles.resultScroll} contentContainerStyle={styles.resultContent}><Text style={styles.sectionTitle}>Latest result</Text><Text style={styles.resultText}>{output}</Text>{Array.isArray(result?.events) && result.events.map((event, i) => <Text key={`event-${i}`} style={styles.resultText}>{typeof event === 'string' ? event : JSON.stringify(event, null, 2)}</Text>)}{result?.node_outputs && <Text style={styles.resultText}>{JSON.stringify(result.node_outputs, null, 2)}</Text>}</ScrollView>}
     {showResume && <View style={styles.controlCard}><Text style={styles.controlTitle}>{status === 'awaiting_user_input' ? 'The swarm needs an answer' : 'The swarm needs you to take control'}</Text><Text style={styles.controlCopy}>{interrupt.question || interrupt.prompt || interrupt.message || (status === 'awaiting_user_input' ? 'Enter the requested information to continue.' : 'Finish the requested step, then resume the assignment.')}</Text>{!!control && <>{Platform.OS === 'web' ? <iframe title="Swarm desktop session" src={control.url} style={{ width: '100%', height: 250, border: '1px solid #E6EAF2', borderRadius: 9, background: '#fff' }} /> : null}<TouchableOpacity onPress={() => Linking.openURL(control.url)} style={styles.openDesktop}><Text style={styles.openDesktopText}>Open desktop in browser ↗</Text></TouchableOpacity></>}<TextInput accessibilityLabel={status === 'awaiting_user_input' ? 'Answer for swarm' : 'Resume note'} value={resumeNote} onChangeText={setResumeNote} style={styles.resumeInput} placeholder={status === 'awaiting_user_input' ? 'Your answer' : 'What did you finish?'} placeholderTextColor={C.faint} /><TouchableOpacity disabled={resuming} onPress={resumeSwarm} style={[styles.resumeButton, resuming && styles.disabled]}>{resuming ? <ActivityIndicator color={C.white} /> : <Text style={styles.resumeButtonText}>Resume assignment</Text>}</TouchableOpacity></View>}
     <ScrollView style={styles.messagesScroll} contentContainerStyle={styles.messagesContent} keyboardShouldPersistTaps="handled">
@@ -800,6 +855,8 @@ const styles = StyleSheet.create({
   emptySection: { alignItems: 'flex-start', paddingVertical: 7 }, emptySectionTitle: { color: C.ink, fontSize: 11, fontWeight: '700' }, emptySectionCopy: { color: C.muted, fontSize: 10, lineHeight: 15, marginTop: 4 }, inlinePrimary: { marginTop: 10, backgroundColor: C.bluePale, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8 }, inlinePrimaryText: { color: C.blue, fontSize: 10, fontWeight: '700' },
   botCard: { borderTopWidth: 1, borderTopColor: '#F0F2F6', paddingTop: 10, marginTop: 8 }, botCardTop: { flexDirection: 'row', alignItems: 'center', gap: 8 }, botAvatarWrap: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', position: 'relative' }, botNumber: { position: 'absolute', right: -2, bottom: -1, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 3, backgroundColor: C.white, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center' }, botNumberText: { color: C.blue, fontSize: 7, fontWeight: '800' }, botCardTitleWrap: { flex: 1, minWidth: 0 }, botName: { color: C.ink, fontSize: 11, fontWeight: '800' }, botRole: { color: C.muted, fontSize: 10, marginTop: 2 }, smallAction: { paddingHorizontal: 7, paddingVertical: 5 }, smallActionText: { color: C.blue, fontSize: 10, fontWeight: '700' }, smallRemove: { width: 25, height: 25, alignItems: 'center', justifyContent: 'center' }, smallRemoveText: { color: C.faint, fontSize: 18 }, botInstructions: { color: C.muted, fontSize: 10, lineHeight: 15, marginTop: 8 }, botLiveRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#F0F2F6' }, botLiveBadge: { paddingHorizontal: 6, paddingVertical: 4, borderRadius: 7 }, botLiveBadgeText: { fontSize: 9, fontWeight: '700' }, progressQueued: { backgroundColor: '#F3F4F6' }, progressQueuedText: { color: C.muted }, progressRunning: { backgroundColor: C.bluePale }, progressRunningText: { color: C.blue }, progressCompleted: { backgroundColor: C.greenPale }, progressCompletedText: { color: C.green }, progressWaiting: { backgroundColor: C.amberPale }, progressWaitingText: { color: C.amber }, progressFailed: { backgroundColor: C.redPale }, progressFailedText: { color: C.red }, botLiveActivity: { flex: 1, color: C.muted, fontSize: 10, lineHeight: 14 }, botLiveTime: { color: C.faint, fontSize: 9 }, botNoChat: { color: C.faint, fontSize: 9, marginTop: 7 },
   scopeLabel: { color: C.faint, fontSize: 9, letterSpacing: 0.65, fontWeight: '800', marginTop: 4, marginBottom: 5 }, accountRow: { flexDirection: 'row', alignItems: 'center', gap: 8, minHeight: 48, borderBottomWidth: 1, borderBottomColor: '#F3F4F6' }, accountGlyph: { width: 30, height: 30, borderRadius: 9, backgroundColor: '#F3F5FA', alignItems: 'center', justifyContent: 'center' }, accountGlyphText: { color: C.blue, fontSize: 13, fontWeight: '800' }, accountRowBody: { flex: 1, minWidth: 0 }, accountName: { color: C.ink, fontSize: 10, fontWeight: '700' }, accountSub: { color: C.faint, fontSize: 9, marginTop: 2 }, removeAccount: { padding: 6 }, removeAccountText: { color: C.red, fontSize: 9, fontWeight: '700' }, emptyInline: { color: C.faint, fontSize: 10, paddingVertical: 7 }, moreAccounts: { color: C.blue, fontSize: 10, marginTop: 8 }, manageGlobal: { alignSelf: 'flex-start', paddingVertical: 8 }, manageGlobalText: { color: C.blue, fontSize: 10, fontWeight: '700' }, localAccountDivider: { height: 1, backgroundColor: C.border, marginVertical: 7 }, localAddButton: { alignSelf: 'flex-start', marginTop: 5, paddingVertical: 8 }, localAddText: { color: C.blue, fontSize: 10, fontWeight: '700' }, connectionFootnote: { color: C.faint, fontSize: 9, lineHeight: 13, marginTop: 5 },
+  graphCaption: { color: C.muted, fontSize: 10, marginTop: -4, marginBottom: 8 }, graphNodeList: { gap: 7 }, graphNode: { padding: 9, borderRadius: 10, borderWidth: 1, borderColor: C.border, backgroundColor: '#FBFCFF' }, graphNodeHeader: { flexDirection: 'row', alignItems: 'center', gap: 8 }, graphNodeType: { color: C.blue, fontSize: 8, fontWeight: '800', textTransform: 'uppercase', minWidth: 68 }, graphNodeLabel: { color: C.ink, fontSize: 10, fontWeight: '700', flex: 1 }, graphEdgeText: { color: C.muted, fontSize: 9, lineHeight: 14, marginTop: 6, paddingLeft: 76 },
+  planningFeedback: { gap: 8 }, suggestionCard: { marginHorizontal: 12, padding: 10, borderRadius: 9, backgroundColor: C.amberPale, borderWidth: 1, borderColor: '#FDE68A' }, suggestionTitle: { color: C.amber, fontSize: 10, fontWeight: '800', marginBottom: 4 }, suggestionText: { color: '#854D0E', fontSize: 10, lineHeight: 15 }, planningActions: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 10, marginBottom: 6 }, editPromptButton: { paddingHorizontal: 11, paddingVertical: 9, borderRadius: 9, backgroundColor: C.bluePale }, editPromptText: { color: C.blue, fontSize: 10, fontWeight: '700' },
   blueprintCard: { backgroundColor: C.amberPale, borderColor: '#FDE68A', borderWidth: 1, padding: 12, borderRadius: 12 }, blueprintTitle: { color: C.amber, fontSize: 11, fontWeight: '800' }, blueprintCopy: { color: '#854D0E', fontSize: 10, lineHeight: 15, marginTop: 4 },
   chatPane: { flex: 1.05, minWidth: 0, backgroundColor: C.white, minHeight: 0 }, chatHeader: { minHeight: 66, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 13, gap: 9, borderBottomWidth: 1, borderBottomColor: '#F0F2F6' }, chatHeaderIcon: { width: 36, height: 36, borderRadius: 11, backgroundColor: C.bluePale, alignItems: 'center', justifyContent: 'center' }, chatHeaderIconText: { color: C.blue, fontSize: 17 }, chatHeaderCopy: { flex: 1 }, chatTitle: { color: C.ink, fontSize: 13, fontWeight: '800' }, chatSubtitle: { color: C.muted, fontSize: 10, marginTop: 3 }, refreshButton: { width: 30, height: 30, alignItems: 'center', justifyContent: 'center', borderRadius: 9, backgroundColor: '#F3F5FA' }, refreshText: { color: C.muted, fontSize: 18 }, chatNotice: { flexDirection: 'row', gap: 7, alignItems: 'flex-start', margin: 10, padding: 9, borderRadius: 9, backgroundColor: C.bluePale }, chatNoticeIcon: { color: C.blue, fontSize: 13 }, chatNoticeBody: { flex: 1, gap: 3 }, chatNoticeText: { color: '#394A8C', fontSize: 9, lineHeight: 13, fontWeight: '700' }, chatNoticeDetail: { color: '#394A8C', fontSize: 9, lineHeight: 13 }, replanButton: { alignSelf: 'stretch', marginHorizontal: 10, marginBottom: 8 }, replanButtonText: { color: C.blue, fontSize: 11, fontWeight: '700' }, controlCard: { gap: 7, marginHorizontal: 10, marginBottom: 8, padding: 10, borderWidth: 1, borderColor: '#DCE4FF', backgroundColor: '#FBFCFF', borderRadius: 10 }, controlTitle: { color: C.ink, fontSize: 11, fontWeight: '800' }, controlCopy: { color: C.muted, fontSize: 9 }, openDesktop: { padding: 8, borderRadius: 8, backgroundColor: C.bluePale }, openDesktopText: { color: C.blue, fontSize: 10 }, resumeInput: { minHeight: 35, borderWidth: 1, borderColor: C.border, borderRadius: 8, paddingHorizontal: 9, fontSize: 10, color: C.ink }, resumeButton: { minHeight: 36, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: C.blue }, resumeButtonText: { color: C.white, fontSize: 10, fontWeight: '700' }, messagesScroll: { flex: 1, minHeight: 170 }, messagesContent: { flexGrow: 1, padding: 13, gap: 13 }, messageRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 7 }, messageRowUser: { justifyContent: 'flex-end' }, botAvatar: { width: 24, height: 24, borderRadius: 8, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bluePale }, botAvatarText: { color: C.blue, fontSize: 12 }, messageColumn: { maxWidth: '86%', alignItems: 'flex-start' }, messageColumnUser: { alignItems: 'flex-end' }, messageSpeaker: { color: C.muted, fontSize: 9, fontWeight: '700', marginBottom: 4, marginLeft: 3 }, messageBubble: { borderRadius: 14, paddingHorizontal: 11, paddingVertical: 9 }, assistantBubble: { backgroundColor: '#F2F4F8', borderBottomLeftRadius: 4 }, userBubble: { backgroundColor: C.blue, borderBottomRightRadius: 4 }, messageText: { color: C.ink, fontSize: 11, lineHeight: 17 }, userMessageText: { color: C.white }, messageMeta: { color: C.faint, fontSize: 9, marginTop: 3, marginLeft: 3 }, messageMetaUser: { marginRight: 3 }, chatEmpty: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 20, paddingVertical: 16 }, chatEmptyIcon: { width: 42, height: 42, borderRadius: 14, backgroundColor: C.bluePale, alignItems: 'center', justifyContent: 'center', marginBottom: 10 }, chatEmptySparkle: { color: C.blue, fontSize: 21 }, chatEmptyTitle: { color: C.ink, fontSize: 12, fontWeight: '800', textAlign: 'center' }, chatEmptyCopy: { maxWidth: 260, color: C.muted, fontSize: 10, lineHeight: 15, textAlign: 'center', marginTop: 5 }, composerWrap: { paddingHorizontal: 11, paddingTop: 9, paddingBottom: 11, borderTopWidth: 1, borderTopColor: '#F0F2F6' }, composer: { flexDirection: 'row', alignItems: 'flex-end', borderWidth: 1, borderColor: '#DDE2EB', borderRadius: 12, backgroundColor: C.white, padding: 6, gap: 6 }, composerInput: { flex: 1, minHeight: 36, maxHeight: 90, paddingHorizontal: 7, paddingVertical: 7, color: C.ink, fontSize: 11, lineHeight: 16 }, sendButton: { width: 32, height: 32, borderRadius: 9, backgroundColor: C.blue, alignItems: 'center', justifyContent: 'center' }, sendButtonDisabled: { backgroundColor: '#C7CFDF' }, sendButtonText: { color: C.white, fontSize: 21, fontWeight: '700' }, composerHint: { color: C.faint, fontSize: 9, textAlign: 'center', marginTop: 6 },
   firstAssignment: { flex: 1, alignItems: 'center', justifyContent: 'center', padding: 30 }, firstAssignmentIcon: { width: 70, height: 70, borderRadius: 24, alignItems: 'center', justifyContent: 'center', backgroundColor: C.bluePale, marginBottom: 18 }, firstAssignmentSparkle: { color: C.blue, fontSize: 31 }, firstAssignmentEyebrow: { color: C.blue, fontSize: 10, fontWeight: '800', letterSpacing: 1.5 }, firstAssignmentTitle: { color: C.ink, fontSize: 24, lineHeight: 31, fontWeight: '800', textAlign: 'center', marginTop: 8 }, firstAssignmentCopy: { maxWidth: 470, color: C.muted, fontSize: 13, lineHeight: 20, textAlign: 'center', marginTop: 10 }, foundationNote: { maxWidth: 490, backgroundColor: '#FBFCFE', borderWidth: 1, borderColor: C.border, padding: 13, borderRadius: 12, marginTop: 22 }, foundationNoteTitle: { color: C.ink, fontSize: 11, fontWeight: '800', textAlign: 'center' }, foundationNoteCopy: { color: C.muted, fontSize: 10, lineHeight: 15, textAlign: 'center', marginTop: 5 },
