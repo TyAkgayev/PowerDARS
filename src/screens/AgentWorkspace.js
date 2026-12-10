@@ -40,22 +40,34 @@ const BOT_AVATARS = [{
 
 function AnimatedBotAvatar({ avatarId = DEFAULT_BOT_AVATAR, size = 42 }) {
   const [frameIndex, setFrameIndex] = useState(0);
+  const [loadedFrames, setLoadedFrames] = useState({});
   const avatar = BOT_AVATARS.find(item => item.id === avatarId) || BOT_AVATARS[0];
+  const ready = avatar.frames.every((_, index) => loadedFrames[index]);
   useEffect(() => {
-    let current = 0;
+    if (!ready) return undefined;
+    let current = frameIndex;
     let timer;
     const advance = () => {
+      const rawDuration = Number(botTiming?.frameDurationMs?.[current]);
       timer = setTimeout(() => {
         current = (current + 1) % avatar.frames.length;
         setFrameIndex(current);
         advance();
-      }, botTiming.frameDurationMs[current] || 100);
+      }, Number.isFinite(rawDuration) && rawDuration > 0 ? rawDuration : 100);
     };
     advance();
     return () => clearTimeout(timer);
-  }, [avatar]);
+  }, [avatar, ready]);
   return <View style={[styles.animatedAvatar, { width: size, height: size }]}>
-    <Image source={avatar.frames[frameIndex]} resizeMode="contain" style={styles.animatedAvatarImage} accessibilityIgnoresInvertColors />
+    {avatar.frames.map((frame, index) => <Image
+      key={`${avatar.id}-frame-${index}`}
+      source={frame}
+      resizeMode="contain"
+      fadeDuration={0}
+      onLoad={() => setLoadedFrames(current => current[index] ? current : { ...current, [index]: true })}
+      style={[styles.animatedAvatarImage, { opacity: frameIndex === index ? 1 : 0 }]}
+      accessibilityIgnoresInvertColors
+    />)}
   </View>;
 }
 
@@ -74,7 +86,7 @@ async function swarmApi(path, options = {}) {
 
 function normalizeAssignment(value = {}) {
   const id = String(value.assignment_id || value.id || '');
-  const bots = Array.isArray(value.bots) ? value.bots.map(bot => ({ ...bot, id: bot.bot_id || bot.id, avatarId: bot.avatarId || DEFAULT_BOT_AVATAR })) : [];
+  const bots = Array.isArray(value.bots) ? value.bots.filter(bot => bot && typeof bot === 'object').map(bot => ({ ...bot, id: bot.bot_id || bot.id, avatarId: bot.avatarId || DEFAULT_BOT_AVATAR })) : [];
   return { ...value, result: value.result ?? value.latest_result ?? null, id, assignment_id: id, title: value.name || value.title || 'Untitled assignment', bots };
 }
 
@@ -717,7 +729,7 @@ function AssignmentDetails({ assignment, globalAccounts, onEditBot, onAddLocal, 
         const nodeId = node.node_id || node.id || node.bot_id || `node-${index}`;
         const kind = node.type || node.node_type || node.kind || 'bot';
         const label = node.task || node.bot_name || node.bot_id || node.node_id || node.name || `Step ${index + 1}`;
-        const edges = (assignment.plan.edges || []).filter(edge => (edge.source || edge.from) === nodeId);
+        const edges = (Array.isArray(assignment.plan.edges) ? assignment.plan.edges : []).filter(edge => edge && (edge.source || edge.from) === nodeId);
         return <View key={nodeId} style={styles.graphNode}>
           <View style={styles.graphNodeHeader}><Text style={styles.graphNodeType}>{String(kind).replaceAll('_', ' ')}</Text><Text numberOfLines={2} style={styles.graphNodeLabel}>{label}</Text></View>
           {!!edges.length && <Text style={styles.graphEdgeText}>{edges.map(edge => {
