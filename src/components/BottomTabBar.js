@@ -9,7 +9,7 @@ const NAV = [
   { id: 'work',      label: 'Work',     icon: '💼', image: require('../../assets/navigation/work.jpg') },
   { id: 'spending',  label: 'Spend',    icon: '💳' },
   { id: 'agents',    label: 'Swarm',    icon: '🤖', image: require('../../assets/navigation/swarm.jpg') },
-  { id: 'rn',        label: 'RN',       icon: '🏥' },
+  { id: 'rn',        label: 'RN',       icon: '🏥', image: require('../../assets/navigation/rn.jpg') },
 ];
 
 export default function BottomTabBar({ currentScreen, onNavigate }) {

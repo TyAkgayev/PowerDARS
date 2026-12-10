@@ -5,14 +5,14 @@ import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
 
 const NAV = [
-  { id: 'dashboard', label: 'Dashboard', icon: '🏠' },
+  { id: 'dashboard', label: 'Dashboard', icon: '🏠', image: require('../../assets/navigation/dashboard.jpg') },
   { id: 'accounts',  label: 'Accounts',  icon: '🏦', image: require('../../assets/navigation/accounts.jpg') },
   { id: 'car',       label: 'Car',        icon: '🚗', image: require('../../assets/navigation/car.jpg') },
   { id: 'time',      label: 'Time',     icon: '⏳', image: require('../../assets/navigation/time.jpg') },
   { id: 'work',      label: 'Work',       icon: '💼', image: require('../../assets/navigation/work.jpg') },
   { id: 'spending',  label: 'Spending',   icon: '💳' },
   { id: 'agents',    label: 'Swarm',     icon: '🤖', image: require('../../assets/navigation/swarm.jpg') },
-  { id: 'rn',        label: 'RN License', icon: '🏥' },
+  { id: 'rn',        label: 'RN License', icon: '🏥', image: require('../../assets/navigation/rn.jpg') },
 ];
 
 const FALLBACK = { text: 'Small steps today create peace tomorrow.', author: null };
