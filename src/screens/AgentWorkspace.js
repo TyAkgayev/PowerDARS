@@ -337,15 +337,23 @@ export default function AgentWorkspace({ isMobile }) {
   };
 
   const runAssignment = async () => {
-    if (!selected || selected.status !== 'ready' || running) return;
+    if (!selected || !['ready', 'completed', 'incomplete'].includes(selected.status) || running) return;
+    const isRerun = ['completed', 'incomplete'].includes(selected.status);
     setRunning(true); setError('');
     try {
       const accepted = await swarmApi(`/assignments/${encodeURIComponent(selected.id)}/runs`, { method: 'POST' });
       setAssignments(current => current.map(item => item.id === selected.id ? { ...item, run_id: accepted.run_id, status: accepted.status || 'queued' } : item));
       const latest = await swarmApi(`/assignments/${encodeURIComponent(selected.id)}`);
       const fetched = normalizeAssignment(latest.assignment || latest);
-      setAssignments(current => current.map(item => item.id === selected.id ? { ...item, ...fetched, run_id: accepted.run_id || fetched.run_id, status: ['ready', 'needs_accounts'].includes(fetched.status) || !fetched.status ? (accepted.status || 'queued') : fetched.status } : item));
-    } catch (e) { setError(e.message || 'Unable to run this assignment.'); }
+      const activeStatuses = ['queued', 'planning', 'running', 'awaiting_user_input', 'awaiting_user_control'];
+      const nextStatus = activeStatuses.includes(fetched.status) ? fetched.status : accepted.status || 'queued';
+      setAssignments(current => current.map(item => item.id === selected.id ? { ...item, ...fetched, run_id: accepted.run_id || fetched.run_id, status: nextStatus } : item));
+    } catch (e) {
+      const message = e.message || 'Unable to run this assignment.';
+      setError(isRerun && /409|ready|completed/i.test(message)
+        ? 'The live Swarm API does not yet allow rerunning a completed assignment. Deploy the backend rerun update and set this stalled assignment to incomplete, or allow reruns from completed.'
+        : message);
+    }
     finally { setRunning(false); }
   };
 
@@ -541,6 +549,7 @@ function RunPanel({ assignment, onRun, running, onReplan, replanning, control, r
     {assignment.missing_accounts?.length > 0 && <View style={styles.chatNotice}><Text style={styles.chatNoticeIcon}>◈</Text><View style={styles.chatNoticeBody}><Text style={styles.chatNoticeText}>Required account access</Text>{assignment.missing_accounts.map((requirement, index) => <Text key={`missing-${index}`} style={styles.chatNoticeDetail}>• {formatMissingAccount(requirement)}</Text>)}</View></View>}
     {['needs_accounts', 'failed'].includes(status) && <TouchableOpacity onPress={onReplan} disabled={replanning} style={[styles.secondaryButton, styles.replanButton, replanning && styles.disabled]}>{replanning ? <ActivityIndicator color={C.blue} /> : <Text style={styles.replanButtonText}>Retry planning</Text>}</TouchableOpacity>}
     {status === 'ready' && <TouchableOpacity onPress={onRun} disabled={running} style={[styles.primaryButton, running && styles.disabled]}>{running ? <ActivityIndicator color={C.white} /> : <Text style={styles.primaryButtonText}>Run assignment</Text>}</TouchableOpacity>}
+    {['completed', 'incomplete'].includes(status) && <TouchableOpacity onPress={onRun} disabled={running} style={[styles.primaryButton, running && styles.disabled]}>{running ? <ActivityIndicator color={C.white} /> : <Text style={styles.primaryButtonText}>Rerun assignment</Text>}</TouchableOpacity>}
     {['planning', 'queued', 'running'].includes(status) && <View style={styles.loadingBox}><ActivityIndicator color={C.blue} /><Text style={styles.loadingText}>{status === 'planning' ? 'Generating the swarm plan…' : 'The swarm is working…'}</Text></View>}
     {!!assignment.error && <View style={styles.errorBanner}><Text style={styles.errorText}>{assignment.error}</Text></View>}
     {!!output && <ScrollView style={styles.resultScroll} contentContainerStyle={styles.resultContent}><Text style={styles.sectionTitle}>Latest result</Text><Text style={styles.resultText}>{output}</Text>{Array.isArray(result?.events) && result.events.map((event, i) => <Text key={`event-${i}`} style={styles.resultText}>{typeof event === 'string' ? event : JSON.stringify(event, null, 2)}</Text>)}{result?.node_outputs && <Text style={styles.resultText}>{JSON.stringify(result.node_outputs, null, 2)}</Text>}</ScrollView>}
