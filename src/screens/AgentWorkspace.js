@@ -10,6 +10,7 @@ import botTiming from '../../assets/swarm/prismatic-orb/timing.json';
 
 const API_BASE = 'https://agent-swarm-api-4sau.onrender.com';
 const POLL_MS = 2000;
+const ACTIVE_ASSIGNMENT_STATUSES = ['planning', 'queued', 'running', 'awaiting_user_input', 'awaiting_user_control', 'stopping'];
 const C = {
   blue: '#4361EE', bluePale: '#EEF2FF', ink: '#172033', muted: '#6B7280',
   faint: '#9CA3AF', border: '#E6EAF2', canvas: '#F7F8FC', white: '#FFFFFF',
@@ -75,6 +76,20 @@ function normalizeAssignment(value = {}) {
   const id = String(value.assignment_id || value.id || '');
   const bots = Array.isArray(value.bots) ? value.bots.map(bot => ({ ...bot, id: bot.bot_id || bot.id, avatarId: bot.avatarId || DEFAULT_BOT_AVATAR })) : [];
   return { ...value, result: value.result ?? value.latest_result ?? null, id, assignment_id: id, title: value.name || value.title || 'Untitled assignment', bots };
+}
+
+
+function normalizeMessages(value) {
+  const messages = Array.isArray(value) ? value : value?.messages || [];
+  return messages.filter(message => message && typeof message.content === 'string')
+    .map((message, index) => ({ ...message, id: message.id || `message-${index}`, role: message.role || 'assistant' }));
+}
+
+function hasAssistantReplyAfter(messages, messageId, timestamp) {
+  const userIndex = messages.findIndex(message => message.id === messageId);
+  if (userIndex >= 0) return messages.slice(userIndex + 1).some(message => message.role === 'assistant');
+  const since = new Date(timestamp || 0).getTime();
+  return messages.some(message => message.role === 'assistant' && new Date(message.created_at || 0).getTime() >= since);
 }
 
 function formatMissingAccount(requirement) {
@@ -288,6 +303,14 @@ export default function AgentWorkspace({ isMobile }) {
   const [showAccountForm, setShowAccountForm] = useState(false);
   const [localAccounts, setLocalAccounts] = useState([]);
   const [resumeRunId, setResumeRunId] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [messagesLoading, setMessagesLoading] = useState(false);
+  const [messageDraft, setMessageDraft] = useState('');
+  const [sendingMessage, setSendingMessage] = useState(false);
+  const [waitingReply, setWaitingReply] = useState(null);
+  const [messageStatusHint, setMessageStatusHint] = useState('');
+  const [stopping, setStopping] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
     if (!uid) { setAssignments([]); setGlobalAccounts([]); setLoading(false); return undefined; }
@@ -310,13 +333,16 @@ export default function AgentWorkspace({ isMobile }) {
   const assignmentStatus = selected?.status || '';
   useEffect(() => { setControl(null); setResumeRunId(selected?.run_id || null); }, [selectedId]);
   useEffect(() => {
+    setMessages([]); setMessageDraft(''); setWaitingReply(null); setMessageStatusHint('');
+  }, [selectedId]);
+  useEffect(() => {
     if (!uid || !selectedId) { setLocalAccounts([]); return undefined; }
     return onSnapshot(doc(db, 'users', uid, 'swarmAssignmentMeta', selectedId), snapshot => {
       setLocalAccounts(snapshot.exists() ? snapshot.data().localAccounts || [] : []);
     }, () => setLocalAccounts([]));
   }, [uid, selectedId]);
   useEffect(() => {
-    if (!selectedId || !['planning', 'queued', 'running', 'awaiting_user_input', 'awaiting_user_control'].includes(assignmentStatus)) return undefined;
+    if (!selectedId || !ACTIVE_ASSIGNMENT_STATUSES.includes(assignmentStatus)) return undefined;
     let active = true; let timer;
     const poll = async () => {
       try {
@@ -332,12 +358,38 @@ export default function AgentWorkspace({ isMobile }) {
           setControl({ runId: latest.run_id, url }); setResumeRunId(latest.run_id);
         }
         if (latest.status === 'awaiting_user_input' && latest.run_id) setResumeRunId(latest.run_id);
-        if (['planning', 'queued', 'running', 'awaiting_user_input', 'awaiting_user_control'].includes(latest.status)) timer = setTimeout(poll, POLL_MS);
+        if (ACTIVE_ASSIGNMENT_STATUSES.includes(latest.status)) timer = setTimeout(poll, POLL_MS);
       } catch (e) { if (active) { setError(e.message || 'Unable to refresh assignment status.'); timer = setTimeout(poll, POLL_MS * 2); } }
     };
     timer = setTimeout(poll, POLL_MS);
     return () => { active = false; clearTimeout(timer); };
   }, [selectedId, assignmentStatus, control?.runId]);
+
+
+  useEffect(() => {
+    if (!selectedId) { setMessagesLoading(false); return undefined; }
+    let active = true; let timer;
+    const pollMessages = async () => {
+      try {
+        const data = await swarmApi(`/assignments/${encodeURIComponent(selectedId)}/messages`);
+        if (!active) return;
+        const latestMessages = normalizeMessages(data);
+        setMessages(latestMessages); setMessagesLoading(false);
+        if (waitingReply && hasAssistantReplyAfter(latestMessages, waitingReply.id, waitingReply.created_at)) {
+          setWaitingReply(null); setMessageStatusHint('Swarm reply received.');
+        } else if (ACTIVE_ASSIGNMENT_STATUSES.includes(assignmentStatus) || waitingReply) {
+          timer = setTimeout(pollMessages, POLL_MS);
+        }
+      } catch (e) {
+        if (active) {
+          setMessagesLoading(false);
+          if (ACTIVE_ASSIGNMENT_STATUSES.includes(assignmentStatus) || waitingReply) timer = setTimeout(pollMessages, POLL_MS * 2);
+        }
+      }
+    };
+    setMessagesLoading(true); pollMessages();
+    return () => { active = false; clearTimeout(timer); };
+  }, [selectedId, assignmentStatus, waitingReply]);
 
   const createAssignment = async (values, reportError) => {
     if (!uid) { reportError('Sign in before creating an assignment.'); return; }
@@ -385,6 +437,96 @@ export default function AgentWorkspace({ isMobile }) {
     finally { setRunning(false); }
   };
 
+
+
+  const stopAssignment = async ({ silent = false } = {}) => {
+    if (!selected || stopping) return false;
+    if (selected.status === 'stopping') return true;
+    const previousStatus = selected.status;
+    setStopping(true);
+    setAssignments(current => current.map(item => item.id === selected.id ? { ...item, status: 'stopping' } : item));
+    if (!silent) setError('');
+    try {
+      const response = await swarmApi(`/assignments/${encodeURIComponent(selected.id)}/stop`, { method: 'POST' });
+      const payload = { ...response, ...(response.assignment || {}) };
+      setAssignments(current => current.map(item => item.id === selected.id ? { ...item, ...normalizeAssignment({ ...item, ...payload }), status: payload.status || 'stopping' } : item));
+      return true;
+    } catch (e) {
+      setAssignments(current => current.map(item => item.id === selected.id ? { ...item, status: previousStatus } : item));
+      if (!silent) setError(e.message || 'Unable to stop this assignment.');
+      return false;
+    } finally { setStopping(false); }
+  };
+
+  const confirmDeleteAssignment = active => {
+    const title = active ? 'Stop and delete assignment?' : 'Delete assignment?';
+    const message = active ? 'The assignment is active. Stop it and wait for cancellation before deleting it?' : 'This permanently deletes the assignment and its conversation.';
+    if (Platform.OS === 'web') return window.confirm(title + '\\n\\n' + message);
+    return new Promise(resolve => Alert.alert(title, message, [
+      { text: 'Cancel', style: 'cancel', onPress: () => resolve(false) },
+      { text: active ? 'Stop & Delete' : 'Delete', style: 'destructive', onPress: () => resolve(true) },
+    ]));
+  };
+
+  const deleteAssignment = async () => {
+    if (!selected || deleting) return;
+    const assignmentId = selected.id;
+    const active = ACTIVE_ASSIGNMENT_STATUSES.includes(selected.status);
+    if (!await confirmDeleteAssignment(active)) return;
+    setDeleting(true); setError('');
+    try {
+      if (active) {
+        if (selected.status !== 'stopping' && !await stopAssignment({ silent: true })) throw new Error('Unable to stop this assignment. Try stopping the run first.');
+        let latestStatus = 'stopping';
+        for (let attempt = 0; attempt < 30; attempt += 1) {
+          const data = await swarmApi(`/assignments/${encodeURIComponent(assignmentId)}`);
+          const latest = normalizeAssignment(data.assignment || data);
+          latestStatus = latest.status || latestStatus;
+          setAssignments(current => current.map(item => item.id === assignmentId ? { ...item, ...latest } : item));
+          if (!ACTIVE_ASSIGNMENT_STATUSES.includes(latestStatus)) break;
+          await new Promise(resolve => setTimeout(resolve, POLL_MS));
+        }
+        if (ACTIVE_ASSIGNMENT_STATUSES.includes(latestStatus)) throw new Error('The run is still stopping. Wait until it is cancelled, then delete the assignment.');
+      }
+      await swarmApi(`/assignments/${encodeURIComponent(assignmentId)}`, { method: 'DELETE' });
+      const remaining = assignments.filter(item => item.id !== assignmentId);
+      setAssignments(remaining); setSelectedId(remaining[0]?.id || null);
+    } catch (e) {
+      const message = e.message || 'Unable to delete this assignment.';
+      setError(/409|active/i.test(message) ? 'Stop the active run and wait for it to be cancelled before deleting this assignment.' : message);
+    } finally { setDeleting(false); }
+  };
+
+  const sendAssignmentMessage = async () => {
+    if (!selected || sendingMessage || !messageDraft.trim()) return;
+    const content = messageDraft.trim();
+    const createdAt = new Date().toISOString();
+    setSendingMessage(true); setError(''); setMessageDraft('');
+    try {
+      const response = await swarmApi(`/assignments/${encodeURIComponent(selected.id)}/messages`, { method: 'POST', body: JSON.stringify({ content }) });
+      const responseMessages = normalizeMessages(Array.isArray(response) ? response : response.messages || (response.message ? [response.message] : []));
+      const userMessage = responseMessages.find(item => item.role === 'user') || { id: response.message_id || `pending-${Date.now()}`, role: 'user', content, created_at: createdAt };
+      setMessages(current => {
+        const merged = new Map(current.map(item => [item.id, item]));
+        responseMessages.forEach(item => merged.set(item.id, item));
+        if (!merged.has(userMessage.id)) merged.set(userMessage.id, userMessage);
+        return [...merged.values()].sort((a, b) => new Date(a.created_at || 0) - new Date(b.created_at || 0));
+      });
+      if (responseMessages.some(item => item.role === 'assistant')) {
+        setWaitingReply(null); setMessageStatusHint('Swarm replied.');
+      } else {
+        setWaitingReply({ id: userMessage.id, created_at: userMessage.created_at });
+        setMessageStatusHint(selected.status === 'awaiting_user_input'
+          ? 'Message sent; the swarm is resuming.'
+          : ['planning', 'queued', 'running', 'awaiting_user_control', 'stopping'].includes(selected.status)
+            ? 'Message queued for the next bot handoff.'
+            : response.status === 'queued' ? 'Message queued for the swarm.' : 'Message sent to the assignment swarm.');
+      }
+    } catch (e) {
+      setMessageDraft(content);
+      setError(e.message || 'Unable to send this message.');
+    } finally { setSendingMessage(false); }
+  };
 
   const replanAssignment = async () => {
     if (!selected || replanning) return;
@@ -491,16 +633,17 @@ export default function AgentWorkspace({ isMobile }) {
         <View style={styles.detailHeader}>
           {isMobile && <TouchableOpacity accessibilityLabel="Back to assignments" onPress={() => setSelectedId(null)} style={styles.backButton}><Text style={styles.backButtonText}>‹</Text></TouchableOpacity>}
           <View style={styles.detailHeaderCopy}><Text style={styles.detailTitle}>{selected.title}</Text><Text style={styles.detailSubtitle}>{selected.status || 'Assignment'} · {(selected.bots || []).length} specialist {(selected.bots || []).length === 1 ? 'bot' : 'bots'}</Text></View>
+          <TouchableOpacity accessibilityRole="button" accessibilityLabel={`Delete ${selected.title}`} disabled={deleting} onPress={deleteAssignment} style={styles.deleteAssignmentButton}><Text style={styles.deleteAssignmentText}>{deleting ? 'Deleting…' : 'Delete'}</Text></TouchableOpacity>
         </View>
         {!!error && <View accessibilityRole="alert" style={styles.errorBanner}><Text style={styles.errorText}>{error}</Text></View>}
         {isMobile ? <ScrollView style={styles.mobileDetailScroll} contentContainerStyle={styles.mobileDetailContent} keyboardShouldPersistTaps="handled">
           <AssignmentDetails assignment={{ ...selected, localAccounts }} globalAccounts={globalAccounts} onEditBot={openBotForm} onAddLocal={() => openAccountForm('local')} onRemoveLocal={removeLocalAccount} onManageGlobal={() => setShowAccounts(true)} />
-          <RunPanel assignment={selected} onRun={runAssignment} running={running} onReplan={replanAssignment} replanning={replanning} control={control} resumeNote={resumeNote} setResumeNote={setResumeNote} resumeSwarm={resumeSwarm} resuming={resuming} />
+          <RunPanel assignment={selected} onRun={runAssignment} running={running} onStop={stopAssignment} stopping={stopping} onReplan={replanAssignment} replanning={replanning} messages={messages} messagesLoading={messagesLoading} messageDraft={messageDraft} setMessageDraft={setMessageDraft} onSendMessage={sendAssignmentMessage} sendingMessage={sendingMessage} waitingReply={!!waitingReply} messageStatusHint={messageStatusHint} control={control} resumeNote={resumeNote} setResumeNote={setResumeNote} resumeSwarm={resumeSwarm} resuming={resuming} />
         </ScrollView> : <View style={styles.detailColumns}>
           <ScrollView style={styles.detailInfoScroll} contentContainerStyle={styles.detailInfoContent}>
             <AssignmentDetails assignment={{ ...selected, localAccounts }} globalAccounts={globalAccounts} onEditBot={openBotForm} onAddLocal={() => openAccountForm('local')} onRemoveLocal={removeLocalAccount} onManageGlobal={() => setShowAccounts(true)} />
           </ScrollView>
-          <RunPanel assignment={selected} onRun={runAssignment} running={running} onReplan={replanAssignment} replanning={replanning} control={control} resumeNote={resumeNote} setResumeNote={setResumeNote} resumeSwarm={resumeSwarm} resuming={resuming} />
+          <RunPanel assignment={selected} onRun={runAssignment} running={running} onStop={stopAssignment} stopping={stopping} onReplan={replanAssignment} replanning={replanning} messages={messages} messagesLoading={messagesLoading} messageDraft={messageDraft} setMessageDraft={setMessageDraft} onSendMessage={sendAssignmentMessage} sendingMessage={sendingMessage} waitingReply={!!waitingReply} messageStatusHint={messageStatusHint} control={control} resumeNote={resumeNote} setResumeNote={setResumeNote} resumeSwarm={resumeSwarm} resuming={resuming} />
         </View>}
       </> : <View style={styles.firstAssignment}>
         <View style={styles.firstAssignmentIcon}><Text style={styles.firstAssignmentSparkle}>✦</Text></View>
@@ -576,7 +719,7 @@ function SectionHeader({ title, action, onAction }) {
   return <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>{title}</Text>{!!action && <TouchableOpacity onPress={onAction} style={styles.sectionAction}><Text style={styles.sectionActionText}>{action}</Text></TouchableOpacity>}</View>;
 }
 
-function RunPanel({ assignment, onRun, running, onReplan, replanning, control, resumeNote, setResumeNote, resumeSwarm, resuming }) {
+function RunPanel({ assignment, onRun, running, onStop, stopping, onReplan, replanning, messages, messagesLoading, messageDraft, setMessageDraft, onSendMessage, sendingMessage, waitingReply, messageStatusHint, control, resumeNote, setResumeNote, resumeSwarm, resuming }) {
   const status = assignment.status || 'planning';
   const interrupt = assignment.result?.interrupt || {};
   const result = assignment.result;
@@ -586,8 +729,10 @@ function RunPanel({ assignment, onRun, running, onReplan, replanning, control, r
   const recentEvents = Array.isArray(progress?.events) ? progress.events.slice(-5).reverse() : [];
   const staleMinutes = status === 'running' ? staleActivityMinutes(progress?.updated_at) : null;
   return <View style={styles.chatPane}>
-    <View style={styles.chatHeader}><View style={styles.chatHeaderIcon}><Text style={styles.chatHeaderIconText}>✦</Text></View><View style={styles.chatHeaderCopy}><Text style={styles.chatTitle}>Assignment run</Text><Text style={styles.chatSubtitle}>Plan, execute, and review the swarm’s work</Text></View></View>
+    <View style={styles.chatHeader}><View style={styles.chatHeaderIcon}><Text style={styles.chatHeaderIconText}>✦</Text></View><View style={styles.chatHeaderCopy}><Text style={styles.chatTitle}>Assignment conversation</Text><Text style={styles.chatSubtitle}>Chat with this assignment’s swarm</Text></View></View>
     <View style={styles.runStatus}><Text style={styles.fieldLabel}>STATUS</Text><Text style={styles.chatTitle}>{status.replaceAll('_', ' ')}</Text>{assignment.run_id && <Text style={styles.chatSubtitle}>Run {assignment.run_id}</Text>}</View>
+    {ACTIVE_ASSIGNMENT_STATUSES.includes(status) && status !== 'stopping' && <TouchableOpacity onPress={onStop} disabled={stopping} style={[styles.stopRunButton, stopping && styles.disabled]}>{stopping ? <ActivityIndicator color={C.red} /> : <Text style={styles.stopRunText}>Stop run</Text>}</TouchableOpacity>}
+    {status === 'stopping' && <View style={styles.stoppingNotice}><ActivityIndicator color={C.amber} /><Text style={styles.stoppingText}>Stopping run…</Text></View>}
     {!progress && ['planning', 'queued', 'running', 'awaiting_user_input', 'awaiting_user_control'].includes(status) && <View style={styles.chatNotice}><Text style={styles.chatNoticeIcon}>◈</Text><Text style={styles.chatNoticeText}>Live activity is unavailable for this run. Its overall assignment status will keep refreshing.</Text></View>}
     {!!progress && <View style={styles.progressStrip}>
       <View style={styles.progressStripHeader}><Text style={styles.progressStripTitle}>RUN PROGRESS</Text><View style={styles.progressStripStatus}><Text style={styles.progressStripStatusText}>{status.replaceAll('_', ' ')}</Text></View></View>
@@ -610,15 +755,37 @@ function RunPanel({ assignment, onRun, running, onReplan, replanning, control, r
     {!!assignment.error && <View style={styles.errorBanner}><Text style={styles.errorText}>{assignment.error}</Text></View>}
     {!!output && <ScrollView style={styles.resultScroll} contentContainerStyle={styles.resultContent}><Text style={styles.sectionTitle}>Latest result</Text><Text style={styles.resultText}>{output}</Text>{Array.isArray(result?.events) && result.events.map((event, i) => <Text key={`event-${i}`} style={styles.resultText}>{typeof event === 'string' ? event : JSON.stringify(event, null, 2)}</Text>)}{result?.node_outputs && <Text style={styles.resultText}>{JSON.stringify(result.node_outputs, null, 2)}</Text>}</ScrollView>}
     {showResume && <View style={styles.controlCard}><Text style={styles.controlTitle}>{status === 'awaiting_user_input' ? 'The swarm needs an answer' : 'The swarm needs you to take control'}</Text><Text style={styles.controlCopy}>{interrupt.question || interrupt.prompt || interrupt.message || (status === 'awaiting_user_input' ? 'Enter the requested information to continue.' : 'Finish the requested step, then resume the assignment.')}</Text>{!!control && <>{Platform.OS === 'web' ? <iframe title="Swarm desktop session" src={control.url} style={{ width: '100%', height: 250, border: '1px solid #E6EAF2', borderRadius: 9, background: '#fff' }} /> : null}<TouchableOpacity onPress={() => Linking.openURL(control.url)} style={styles.openDesktop}><Text style={styles.openDesktopText}>Open desktop in browser ↗</Text></TouchableOpacity></>}<TextInput accessibilityLabel={status === 'awaiting_user_input' ? 'Answer for swarm' : 'Resume note'} value={resumeNote} onChangeText={setResumeNote} style={styles.resumeInput} placeholder={status === 'awaiting_user_input' ? 'Your answer' : 'What did you finish?'} placeholderTextColor={C.faint} /><TouchableOpacity disabled={resuming} onPress={resumeSwarm} style={[styles.resumeButton, resuming && styles.disabled]}>{resuming ? <ActivityIndicator color={C.white} /> : <Text style={styles.resumeButtonText}>Resume assignment</Text>}</TouchableOpacity></View>}
-    {!result && !showResume && !['planning', 'queued', 'running'].includes(status) && <View style={styles.chatEmpty}><Text style={styles.chatEmptyTitle}>{status === 'needs_accounts' ? 'Review required access' : 'Ready when you are'}</Text><Text style={styles.chatEmptyCopy}>{status === 'needs_accounts' ? 'Review the account requirements, then retry planning when ready.' : 'When planning is ready, run the assignment to see results here.'}</Text></View>}
-    <Text style={styles.composerHint}>The current API runs the assignment’s saved description. Freeform chat requests are not available yet.</Text>
+    <ScrollView style={styles.messagesScroll} contentContainerStyle={styles.messagesContent} keyboardShouldPersistTaps="handled">
+      {messagesLoading && !messages.length && <View style={styles.loadingBox}><ActivityIndicator color={C.blue} /><Text style={styles.loadingText}>Loading conversation…</Text></View>}
+      {!messagesLoading && !messages.length && <View style={styles.chatEmpty}><Text style={styles.chatEmptyTitle}>Start the assignment conversation</Text><Text style={styles.chatEmptyCopy}>{status === 'awaiting_user_input' ? 'Send a message to answer and resume the swarm.' : status === 'running' || status === 'queued' ? 'Messages are delivered to the swarm at its next handoff.' : 'Send a message to work with this assignment’s swarm.'}</Text></View>}
+      {messages.map((message, index) => {
+        const isUser = message.role === 'user';
+        return <View key={message.id || 'message-' + index} style={[styles.messageRow, isUser && styles.messageRowUser]}>
+          {!isUser && <View style={styles.botAvatar}><Text style={styles.botAvatarText}>✦</Text></View>}
+          <View style={[styles.messageColumn, isUser && styles.messageColumnUser]}>
+            <Text style={[styles.messageSpeaker, isUser && styles.messageMetaUser]}>{isUser ? 'You' : 'Swarm'}</Text>
+            <View style={[styles.messageBubble, isUser ? styles.userBubble : styles.assistantBubble]}><Text selectable style={[styles.messageText, isUser && styles.userMessageText]}>{message.content}</Text></View>
+            {!!progressTime(message.created_at) && <Text style={[styles.messageMeta, isUser && styles.messageMetaUser]}>{progressTime(message.created_at)}</Text>}
+          </View>
+        </View>;
+      })}
+      {waitingReply && <View style={styles.replyPending}><ActivityIndicator color={C.blue} /><Text style={styles.replyPendingText}>{messageStatusHint || 'Waiting for the swarm…'}</Text></View>}
+    </ScrollView>
+    {!!messageStatusHint && !waitingReply && <Text style={styles.composerHint}>{messageStatusHint}</Text>}
+    <View style={styles.composerWrap}>
+      <View style={styles.composer}>
+        <TextInput accessibilityLabel="Message assignment swarm" value={messageDraft} onChangeText={setMessageDraft} placeholder="Message this assignment…" placeholderTextColor={C.faint} multiline style={styles.composerInput} maxLength={4000} />
+        <TouchableOpacity accessibilityRole="button" accessibilityLabel="Send message" disabled={sendingMessage || !messageDraft.trim()} onPress={onSendMessage} style={[styles.sendButton, (sendingMessage || !messageDraft.trim()) && styles.sendButtonDisabled]}>{sendingMessage ? <ActivityIndicator color={C.white} /> : <Text style={styles.sendButtonText}>↑</Text>}</TouchableOpacity>
+      </View>
+      {!messageStatusHint && <Text style={styles.composerHint}>{status === 'running' || status === 'queued' ? 'The swarm will receive this at its next bot handoff.' : 'Messages stay with this assignment.'}</Text>}
+    </View>
   </View>;
 }
 
 const styles = StyleSheet.create({
   botNameInputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
-  runStatus: { padding: 14, borderBottomWidth: 1, borderBottomColor: '#F0F2F6' }, progressStrip: { margin: 10, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: '#DCE4FF', backgroundColor: '#FBFCFF' }, progressStripHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, progressStripTitle: { color: C.muted, fontSize: 9, fontWeight: '800', letterSpacing: 0.8 }, progressStripStatus: { paddingHorizontal: 7, paddingVertical: 4, borderRadius: 7, backgroundColor: C.bluePale }, progressStripStatusText: { color: C.blue, fontSize: 9, fontWeight: '700', textTransform: 'capitalize' }, progressStripMeta: { color: C.faint, fontSize: 9, marginTop: 5 }, staleActivityNotice: { marginHorizontal: 10, marginBottom: 8, padding: 9, borderRadius: 9, borderWidth: 1, borderColor: '#FDE68A', backgroundColor: C.amberPale }, staleActivityText: { color: C.amber, fontSize: 10, lineHeight: 14, fontWeight: '600' }, progressEvents: { marginHorizontal: 10, marginBottom: 8, padding: 9, borderRadius: 9, backgroundColor: '#FBFCFE', borderWidth: 1, borderColor: C.border }, progressEventsTitle: { color: C.ink, fontSize: 10, fontWeight: '700', marginBottom: 5 }, progressEventRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, paddingVertical: 4, borderTopWidth: 1, borderTopColor: '#F0F2F6' }, progressEventBot: { maxWidth: 90, color: C.blue, fontSize: 9, fontWeight: '700' }, progressEventActivity: { flex: 1, color: C.muted, fontSize: 9, lineHeight: 13 }, progressEventTime: { color: C.faint, fontSize: 8 },
-  resultScroll: { flex: 1, minHeight: 120 },
+  runStatus: { padding: 14, borderBottomWidth: 1, borderBottomColor: '#F0F2F6' }, stopRunButton: { alignSelf: 'flex-start', marginHorizontal: 10, marginTop: 8, paddingHorizontal: 10, paddingVertical: 7, borderRadius: 8, backgroundColor: C.redPale }, stopRunText: { color: C.red, fontSize: 10, fontWeight: '700' }, stoppingNotice: { flexDirection: 'row', alignItems: 'center', gap: 7, marginHorizontal: 10, marginTop: 8, padding: 9, backgroundColor: C.amberPale, borderRadius: 9 }, stoppingText: { color: C.amber, fontSize: 10, fontWeight: '700' }, replyPending: { flexDirection: 'row', alignItems: 'center', gap: 8, alignSelf: 'flex-start', padding: 9, borderRadius: 9, backgroundColor: C.bluePale }, replyPendingText: { color: C.blue, fontSize: 10 }, progressStrip: { margin: 10, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: '#DCE4FF', backgroundColor: '#FBFCFF' }, progressStripHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, progressStripTitle: { color: C.muted, fontSize: 9, fontWeight: '800', letterSpacing: 0.8 }, progressStripStatus: { paddingHorizontal: 7, paddingVertical: 4, borderRadius: 7, backgroundColor: C.bluePale }, progressStripStatusText: { color: C.blue, fontSize: 9, fontWeight: '700', textTransform: 'capitalize' }, progressStripMeta: { color: C.faint, fontSize: 9, marginTop: 5 }, staleActivityNotice: { marginHorizontal: 10, marginBottom: 8, padding: 9, borderRadius: 9, borderWidth: 1, borderColor: '#FDE68A', backgroundColor: C.amberPale }, staleActivityText: { color: C.amber, fontSize: 10, lineHeight: 14, fontWeight: '600' }, progressEvents: { marginHorizontal: 10, marginBottom: 8, padding: 9, borderRadius: 9, backgroundColor: '#FBFCFE', borderWidth: 1, borderColor: C.border }, progressEventsTitle: { color: C.ink, fontSize: 10, fontWeight: '700', marginBottom: 5 }, progressEventRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, paddingVertical: 4, borderTopWidth: 1, borderTopColor: '#F0F2F6' }, progressEventBot: { maxWidth: 90, color: C.blue, fontSize: 9, fontWeight: '700' }, progressEventActivity: { flex: 1, color: C.muted, fontSize: 9, lineHeight: 13 }, progressEventTime: { color: C.faint, fontSize: 8 },
+  resultScroll: { maxHeight: 150, minHeight: 0 },
   resultContent: { padding: 14, gap: 10 },
   resultText: { color: C.ink, fontSize: 11, lineHeight: 17, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
   workspace: { flex: 1, minHeight: 620, flexDirection: 'row', backgroundColor: C.white, borderWidth: 1, borderColor: C.border, borderRadius: 20, overflow: 'hidden', shadowColor: '#14213D', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.04, shadowRadius: 20, elevation: 2 },
@@ -628,7 +795,7 @@ const styles = StyleSheet.create({
   accountLibraryButton: { flexDirection: 'row', alignItems: 'center', gap: 9, paddingHorizontal: 12, minHeight: 44, borderRadius: 11, backgroundColor: C.white, borderWidth: 1, borderColor: C.border, marginBottom: 12 }, accountLibraryIcon: { color: C.blue, fontSize: 18 }, accountLibraryText: { flex: 1, color: C.ink, fontSize: 12, fontWeight: '700' }, chevron: { color: C.faint, fontSize: 22 },
   assignmentList: { flex: 1 }, assignmentItem: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, marginBottom: 5, borderRadius: 12, borderWidth: 1, borderColor: 'transparent' }, assignmentItemSelected: { backgroundColor: C.bluePale, borderColor: '#DCE4FF' }, assignmentGlyph: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center', backgroundColor: '#EFF1F5' }, assignmentGlyphSelected: { backgroundColor: C.white }, assignmentGlyphText: { color: '#758092', fontSize: 16 }, assignmentGlyphTextSelected: { color: C.blue }, assignmentItemBody: { flex: 1, minWidth: 0 }, assignmentItemTitle: { color: C.ink, fontSize: 12, fontWeight: '700' }, assignmentItemDescription: { color: C.muted, fontSize: 10, marginTop: 4 }, selectedDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: C.blue },
   sideEmpty: { flex: 1, justifyContent: 'center', padding: 15 }, sideEmptyTitle: { color: C.ink, fontSize: 13, fontWeight: '700' }, sideEmptyText: { color: C.muted, fontSize: 11, lineHeight: 16, marginTop: 5 }, sideCreateButton: { minHeight: 42, justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: C.bluePale, marginTop: 10 }, sideCreateText: { color: C.blue, fontSize: 12, fontWeight: '700' }, loadingBox: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 9 }, loadingText: { color: C.muted, fontSize: 12 },
-  detailPane: { flex: 1, minWidth: 0, backgroundColor: C.white }, detailPaneMobile: { width: '100%' }, detailHeader: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, borderBottomWidth: 1, borderBottomColor: '#F0F2F6' }, detailHeaderCopy: { flex: 1, minWidth: 0 }, detailTitle: { color: C.ink, fontSize: 17, fontWeight: '800' }, detailSubtitle: { color: C.muted, fontSize: 11, marginTop: 4 }, headerAction: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 9, backgroundColor: '#F3F5FA' }, headerActionText: { color: C.muted, fontSize: 11, fontWeight: '700' }, backButton: { width: 30 }, backButtonText: { fontSize: 30, color: C.muted },
+  detailPane: { flex: 1, minWidth: 0, backgroundColor: C.white }, detailPaneMobile: { width: '100%' }, detailHeader: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 18, borderBottomWidth: 1, borderBottomColor: '#F0F2F6' }, detailHeaderCopy: { flex: 1, minWidth: 0 }, detailTitle: { color: C.ink, fontSize: 17, fontWeight: '800' }, detailSubtitle: { color: C.muted, fontSize: 11, marginTop: 4 }, deleteAssignmentButton: { paddingHorizontal: 10, paddingVertical: 8, borderRadius: 9, backgroundColor: C.redPale }, deleteAssignmentText: { color: C.red, fontSize: 10, fontWeight: '700' }, headerAction: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 9, backgroundColor: '#F3F5FA' }, headerActionText: { color: C.muted, fontSize: 11, fontWeight: '700' }, backButton: { width: 30 }, backButtonText: { fontSize: 30, color: C.muted },
   detailColumns: { flex: 1, minHeight: 0, flexDirection: 'row' }, detailInfoScroll: { flex: 0.95, minWidth: 250, borderRightWidth: 1, borderRightColor: '#F0F2F6' }, detailInfoContent: { padding: 14, gap: 12 }, mobileDetailScroll: { flex: 1 }, mobileDetailContent: { padding: 12, gap: 12 }, detailsStack: { gap: 12 }, summaryCard: { borderWidth: 1, borderColor: C.border, backgroundColor: '#FBFCFE', borderRadius: 13, padding: 13 }, sectionCard: { borderWidth: 1, borderColor: C.border, backgroundColor: C.white, borderRadius: 13, padding: 13 }, sectionHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginBottom: 10 }, sectionTitle: { color: C.ink, fontSize: 13, fontWeight: '800', flex: 1 }, sectionAction: { paddingHorizontal: 9, paddingVertical: 6, backgroundColor: C.bluePale, borderRadius: 8 }, sectionActionText: { color: C.blue, fontSize: 10, fontWeight: '700' }, summaryCopy: { color: C.muted, fontSize: 12, lineHeight: 18 }, planLabel: { color: C.faint, fontSize: 9, letterSpacing: 0.8, fontWeight: '800', marginTop: 13, marginBottom: 5 }, planCopy: { color: C.ink, fontSize: 11, lineHeight: 16 }, missingAccountsList: { gap: 4, marginTop: 7 }, missingAccountItem: { color: C.amber, fontSize: 10, lineHeight: 15 }, accountReview: { marginTop: 10, padding: 9, borderRadius: 9, backgroundColor: '#F7F8FC', borderWidth: 1, borderColor: C.border }, accountReviewTitle: { color: C.muted, fontSize: 9, fontWeight: '800', letterSpacing: 0.7, marginBottom: 5 }, accountReviewText: { color: C.ink, fontSize: 10, lineHeight: 15 },
   emptySection: { alignItems: 'flex-start', paddingVertical: 7 }, emptySectionTitle: { color: C.ink, fontSize: 11, fontWeight: '700' }, emptySectionCopy: { color: C.muted, fontSize: 10, lineHeight: 15, marginTop: 4 }, inlinePrimary: { marginTop: 10, backgroundColor: C.bluePale, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8 }, inlinePrimaryText: { color: C.blue, fontSize: 10, fontWeight: '700' },
   botCard: { borderTopWidth: 1, borderTopColor: '#F0F2F6', paddingTop: 10, marginTop: 8 }, botCardTop: { flexDirection: 'row', alignItems: 'center', gap: 8 }, botAvatarWrap: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', position: 'relative' }, botNumber: { position: 'absolute', right: -2, bottom: -1, minWidth: 17, height: 17, borderRadius: 9, paddingHorizontal: 3, backgroundColor: C.white, borderWidth: 1, borderColor: C.border, alignItems: 'center', justifyContent: 'center' }, botNumberText: { color: C.blue, fontSize: 7, fontWeight: '800' }, botCardTitleWrap: { flex: 1, minWidth: 0 }, botName: { color: C.ink, fontSize: 11, fontWeight: '800' }, botRole: { color: C.muted, fontSize: 10, marginTop: 2 }, smallAction: { paddingHorizontal: 7, paddingVertical: 5 }, smallActionText: { color: C.blue, fontSize: 10, fontWeight: '700' }, smallRemove: { width: 25, height: 25, alignItems: 'center', justifyContent: 'center' }, smallRemoveText: { color: C.faint, fontSize: 18 }, botInstructions: { color: C.muted, fontSize: 10, lineHeight: 15, marginTop: 8 }, botLiveRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, marginTop: 8, paddingTop: 8, borderTopWidth: 1, borderTopColor: '#F0F2F6' }, botLiveBadge: { paddingHorizontal: 6, paddingVertical: 4, borderRadius: 7 }, botLiveBadgeText: { fontSize: 9, fontWeight: '700' }, progressQueued: { backgroundColor: '#F3F4F6' }, progressQueuedText: { color: C.muted }, progressRunning: { backgroundColor: C.bluePale }, progressRunningText: { color: C.blue }, progressCompleted: { backgroundColor: C.greenPale }, progressCompletedText: { color: C.green }, progressWaiting: { backgroundColor: C.amberPale }, progressWaitingText: { color: C.amber }, progressFailed: { backgroundColor: C.redPale }, progressFailedText: { color: C.red }, botLiveActivity: { flex: 1, color: C.muted, fontSize: 10, lineHeight: 14 }, botLiveTime: { color: C.faint, fontSize: 9 }, botNoChat: { color: C.faint, fontSize: 9, marginTop: 7 },
