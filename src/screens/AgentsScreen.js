@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect, useRef } from 'react';
+import React, { Component, useState, useCallback, useEffect, useRef } from 'react';
 import {
   View, Text, ScrollView, TouchableOpacity,
   StyleSheet, useWindowDimensions, ActivityIndicator,
@@ -100,6 +100,19 @@ function fmtDuration(minutes) {
   if (typeof minutes !== 'number') return null;
   if (minutes < 1) return `${Math.round(minutes * 60)} sec`;
   return `${minutes.toFixed(1)} min`;
+}
+
+class WorkspaceErrorBoundary extends Component {
+  constructor(props) { super(props); this.state = { error: null }; }
+  static getDerivedStateFromError(error) { return { error }; }
+  componentDidCatch(error) { console.error('Swarm workspace render failed:', error); }
+  render() {
+    if (this.state.error) return <View style={s.workspaceError}>
+      <Text style={s.workspaceErrorTitle}>Swarm couldn’t load</Text>
+      <Text style={s.workspaceErrorCopy}>{this.state.error.message || 'A rendering error interrupted the workspace.'}</Text>
+    </View>;
+    return this.props.children;
+  }
 }
 
 function prettyJson(text) {
@@ -315,7 +328,7 @@ export default function AgentsScreen() {
         </View>
 
         {activeView === 'workspace' ? (
-          <AgentWorkspace isMobile={isMobile} />
+          <WorkspaceErrorBoundary><AgentWorkspace isMobile={isMobile} /></WorkspaceErrorBoundary>
         ) : (
           <ScrollView style={s.automationScroll} contentContainerStyle={s.automationContent}>
             <View style={s.automationIntro}>
@@ -344,6 +357,9 @@ const s = StyleSheet.create({
   viewTabActive: { backgroundColor: '#FFFFFF', shadowColor: '#111827', shadowOffset: { width: 0, height: 1 }, shadowOpacity: 0.08, shadowRadius: 3, elevation: 1 },
   viewTabText: { color: C.muted, fontSize: 12, fontWeight: '600' },
   viewTabTextActive: { color: C.text },
+  workspaceError: { flex: 1, minHeight: 200, justifyContent: 'center', alignItems: 'center', padding: 24, backgroundColor: '#FFFFFF', borderRadius: 16 },
+  workspaceErrorTitle: { color: C.text, fontSize: 17, fontWeight: '800', textAlign: 'center' },
+  workspaceErrorCopy: { color: C.muted, fontSize: 12, lineHeight: 18, textAlign: 'center', marginTop: 8 },
   automationScroll: { flex: 1 },
   automationContent: { paddingBottom: 40 },
   automationIntro: { backgroundColor: '#FFFFFF', borderRadius: 14, padding: 16, marginBottom: 16 },
