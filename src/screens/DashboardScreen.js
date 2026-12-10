@@ -214,7 +214,7 @@ function DraggableBillRow({ cellsRef, onHoverChange, onDrop, onTapSchedule, isMo
 }
 
 // ─── Calendar ────────────────────────────────────────────────────────────────
-function CalendarView({ bills, accounts, darsHistory, isMobile, projectedIncome, saveProjectedIncome, projectedExpenses, saveProjectedExpenses, deferredItems, saveDeferredItems, cellsRef, billDragOverStr, yr, mo, setYr, setMo }) {
+function CalendarView({ bills, timeSensitiveAlerts = [], accounts, darsHistory, isMobile, projectedIncome, saveProjectedIncome, projectedExpenses, saveProjectedExpenses, deferredItems, saveDeferredItems, cellsRef, billDragOverStr, yr, mo, setYr, setMo }) {
   const today = new Date();
   const [incomeModal, setIncomeModal] = useState(null);
   const [incomeInput, setIncomeInput] = useState('');
@@ -455,6 +455,16 @@ function CalendarView({ bills, accounts, darsHistory, isMobile, projectedIncome,
     });
     return map;
   }, [bills]);
+
+  const alertsByDate = useMemo(() => {
+    const map = {};
+    (timeSensitiveAlerts || []).forEach(alert => {
+      if (!alert.deadline || !/^\d{4}-\d{2}-\d{2}$/.test(alert.deadline)) return;
+      if (!map[alert.deadline]) map[alert.deadline] = [];
+      map[alert.deadline].push(alert);
+    });
+    return map;
+  }, [timeSensitiveAlerts]);
 
   // ── Suppressed bill event keys (deferred bills) ───────────────────────────
   const suppressedBillKeys = useMemo(() => {
@@ -785,6 +795,7 @@ function CalendarView({ bills, accounts, darsHistory, isMobile, projectedIncome,
             const events = cell.str
               ? (billsByDate[cell.str] || []).filter(ev => !suppressedBillKeys.has(`${ev.id}-${cell.str}`))
               : [];
+            const timeEvents = cell.str ? (alertsByDate[cell.str] || []) : [];
             const proj = cell.str ? projection[cell.str] : null;
             const incRaw = cell.str ? projectedIncome[cell.str] : null;
             const incEntries = incRaw == null ? []
@@ -840,7 +851,7 @@ function CalendarView({ bills, accounts, darsHistory, isMobile, projectedIncome,
                       />
                     );
                   });
-                  const slots = 3 - incEntries.length - expEntries.length;
+                  const slots = Math.max(0, 3 - incEntries.length - expEntries.length);
                   events.slice(0, slots).forEach((ev, ei) => {
                     const insuf = proj?.insufficient?.has(ev.id);
                     if (ev.category === 'income') {
@@ -856,21 +867,35 @@ function CalendarView({ bills, accounts, darsHistory, isMobile, projectedIncome,
                       );
                     }
                   });
-                  const overflow = events.length - slots;
+                  const remainingSlots = Math.max(0, slots - events.length);
+                  timeEvents.slice(0, remainingSlots).forEach((alert, ai) => {
+                    rows.push(
+                      <View key={`time-${alert.id || ai}`} style={[cal.chip, cal.timeChip]}>
+                        <Text style={cal.timeChipName} numberOfLines={1}>⏳ {alert.title || 'Time alert'}{alert.deadlineTime ? ` · ${alert.deadlineTime}` : ''}</Text>
+                      </View>
+                    );
+                  });
+                  const overflow = events.length + timeEvents.length - slots;
                   if (overflow > 0) rows.push(<Text key="ov" style={cal.overflow}>+{overflow} more</Text>);
                   return rows;
                 })()}
 
                 {/* Mobile: dots */}
-                {isMobile && events.length > 0 && (
+                {isMobile && (events.length > 0 || timeEvents.length > 0) && (
                   <View style={cal.dotRow}>
                     {events.slice(0, 3).map((ev, ei) => (
                       <View key={ei} style={[cal.eventDot, {
                         backgroundColor: proj?.insufficient?.has(ev.id) ? C.bills : (CAT_COLOR[ev.category] || C.other)
                       }]} />
                     ))}
+                    {timeEvents.slice(0, Math.max(0, 3 - events.length)).map((alert, ai) => (
+                      <View key={`time-${alert.id || ai}`} style={[cal.eventDot, cal.timeEventDot]} />
+                    ))}
                   </View>
                 )}
+                {isMobile && timeEvents.slice(0, 1).map(alert => (
+                  <Text key={`time-label-${alert.id}`} numberOfLines={1} style={cal.mobileTimeLabel}>{alert.title || 'Time alert'}</Text>
+                ))}
               </View>
             );
           })}
@@ -889,6 +914,10 @@ function CalendarView({ bills, accounts, darsHistory, isMobile, projectedIncome,
         <View style={cal.legendItem}>
           <View style={[cal.legendDot, { backgroundColor: C.bills, borderWidth: 1, borderColor: C.bills }]} />
           <Text style={cal.legendTxt}>⚠ Insufficient</Text>
+        </View>
+        <View style={cal.legendItem}>
+          <View style={[cal.legendDot, { backgroundColor: '#EF4444' }]} />
+          <Text style={cal.legendTxt}>Time alert</Text>
         </View>
       </View>
     </View>
@@ -1708,7 +1737,7 @@ function AddBillModal({ visible, onClose, onSave, isMobile }) {
 
 // ─── DashboardScreen ──────────────────────────────────────────────────────────
 export default function DashboardScreen() {
-  const { accounts, categories, accountReports, bills, tasks, darsHistory, addTask, toggleTask, deleteTask, userName, projectedIncome, saveProjectedIncome, projectedExpenses, saveProjectedExpenses, deferredItems, saveDeferredItems, billPayments, saveBillPayments, creditSchedule, saveCreditSchedule, updateBankBalance, plaidLinkedIds, plaidBalances } = useApp();
+  const { accounts, categories, accountReports, bills, tasks, timeSensitiveAlerts, darsHistory, addTask, toggleTask, deleteTask, userName, projectedIncome, saveProjectedIncome, projectedExpenses, saveProjectedExpenses, deferredItems, saveDeferredItems, billPayments, saveBillPayments, creditSchedule, saveCreditSchedule, updateBankBalance, plaidLinkedIds, plaidBalances } = useApp();
 
   // Auto-sync Plaid balances on mount when there are linked accounts
   useEffect(() => {
@@ -1866,7 +1895,7 @@ export default function DashboardScreen() {
       {isMobile ? (
         // ── Mobile: full mobile layout ──
         <View style={s.colStack}>
-          <CalendarView bills={calendarBills} accounts={accounts} darsHistory={darsHistory} isMobile={true} projectedIncome={projectedIncome} saveProjectedIncome={saveProjectedIncome} projectedExpenses={projectedExpenses} saveProjectedExpenses={saveProjectedExpenses} deferredItems={deferredItems} saveDeferredItems={saveDeferredItems} cellsRef={cellsRef} billDragOverStr={billDragOverStr} yr={viewYr} mo={viewMo} setYr={setViewYr} setMo={setViewMo} />
+          <CalendarView bills={calendarBills} timeSensitiveAlerts={timeSensitiveAlerts} accounts={accounts} darsHistory={darsHistory} isMobile={true} projectedIncome={projectedIncome} saveProjectedIncome={saveProjectedIncome} projectedExpenses={projectedExpenses} saveProjectedExpenses={saveProjectedExpenses} deferredItems={deferredItems} saveDeferredItems={saveDeferredItems} cellsRef={cellsRef} billDragOverStr={billDragOverStr} yr={viewYr} mo={viewMo} setYr={setViewYr} setMo={setViewMo} />
           <MonthlyBillsTracker bills={bills} scheduledCreditBills={scheduledCreditBills} billPayments={billPayments || {}} onTogglePaid={handleToggleBillPaid} unscheduledCreditBills={unscheduledCreditBills} onScheduleCreditBill={handleScheduleCreditBill} cellsRef={cellsRef} onHoverChange={setBillDragOverStr} isMobile={isMobile} yr={viewYr} mo={viewMo} />
           <BanksPanel accounts={accounts} darsHistory={darsHistory} isMobile={true} onEditAccount={setEditingBankAccount} plaidLinkedIds={plaidLinkedIds} plaidBalances={plaidBalances} />
           <DeferredPanel deferredItems={deferredItems} onPay={(item) => { setPayDeferModal(item); setPayDeferDate(''); }} />
@@ -1881,7 +1910,7 @@ export default function DashboardScreen() {
       ) : isNarrow ? (
         // ── Narrow desktop: calendar full-width on top, panels stacked below ──
         <View style={s.colStack}>
-          <CalendarView bills={calendarBills} accounts={accounts} darsHistory={darsHistory} isMobile={false} projectedIncome={projectedIncome} saveProjectedIncome={saveProjectedIncome} projectedExpenses={projectedExpenses} saveProjectedExpenses={saveProjectedExpenses} deferredItems={deferredItems} saveDeferredItems={saveDeferredItems} cellsRef={cellsRef} billDragOverStr={billDragOverStr} yr={viewYr} mo={viewMo} setYr={setViewYr} setMo={setViewMo} />
+          <CalendarView bills={calendarBills} timeSensitiveAlerts={timeSensitiveAlerts} accounts={accounts} darsHistory={darsHistory} isMobile={false} projectedIncome={projectedIncome} saveProjectedIncome={saveProjectedIncome} projectedExpenses={projectedExpenses} saveProjectedExpenses={saveProjectedExpenses} deferredItems={deferredItems} saveDeferredItems={saveDeferredItems} cellsRef={cellsRef} billDragOverStr={billDragOverStr} yr={viewYr} mo={viewMo} setYr={setViewYr} setMo={setViewMo} />
           <TaskTracker tasks={tasks} onToggle={toggleTask} onAdd={addTask} onDelete={deleteTask} />
           <MonthlyBillsTracker bills={bills} scheduledCreditBills={scheduledCreditBills} billPayments={billPayments || {}} onTogglePaid={handleToggleBillPaid} unscheduledCreditBills={unscheduledCreditBills} onScheduleCreditBill={handleScheduleCreditBill} cellsRef={cellsRef} onHoverChange={setBillDragOverStr} isMobile={isMobile} yr={viewYr} mo={viewMo} />
           <BanksPanel accounts={accounts} darsHistory={darsHistory} isMobile={false} onEditAccount={setEditingBankAccount} plaidLinkedIds={plaidLinkedIds} plaidBalances={plaidBalances} />
@@ -1897,7 +1926,7 @@ export default function DashboardScreen() {
         // ── Wide desktop: two-column side-by-side ──
         <View style={s.body}>
           <View style={s.left}>
-            <CalendarView bills={calendarBills} accounts={accounts} darsHistory={darsHistory} isMobile={false} projectedIncome={projectedIncome} saveProjectedIncome={saveProjectedIncome} projectedExpenses={projectedExpenses} saveProjectedExpenses={saveProjectedExpenses} deferredItems={deferredItems} saveDeferredItems={saveDeferredItems} cellsRef={cellsRef} billDragOverStr={billDragOverStr} yr={viewYr} mo={viewMo} setYr={setViewYr} setMo={setViewMo} />
+            <CalendarView bills={calendarBills} timeSensitiveAlerts={timeSensitiveAlerts} accounts={accounts} darsHistory={darsHistory} isMobile={false} projectedIncome={projectedIncome} saveProjectedIncome={saveProjectedIncome} projectedExpenses={projectedExpenses} saveProjectedExpenses={saveProjectedExpenses} deferredItems={deferredItems} saveDeferredItems={saveDeferredItems} cellsRef={cellsRef} billDragOverStr={billDragOverStr} yr={viewYr} mo={viewMo} setYr={setViewYr} setMo={setViewMo} />
             <TaskTracker tasks={tasks} onToggle={toggleTask} onAdd={addTask} onDelete={deleteTask} />
           </View>
           <View style={s.right}>
@@ -1992,6 +2021,9 @@ const cal = StyleSheet.create({
   dayTxtToday: { color: C.primary, fontWeight: '700' },
   dot: { width: 5, height: 5, borderRadius: 3, backgroundColor: C.primary, marginLeft: 3 },
   chip: { borderRadius: 5, paddingHorizontal: 5, paddingVertical: 3, marginBottom: 3 },
+  timeChip: { backgroundColor: '#FEE2E2' },
+  timeChipName: { color: '#B91C1C', fontSize: 11, fontWeight: '700', lineHeight: 14 },
+  mobileTimeLabel: { color: '#B91C1C', fontSize: 7, fontWeight: '700', lineHeight: 9, marginTop: 1 },
   chipName: { fontSize: 12, fontWeight: '600', lineHeight: 15 },
   chipAmt: { fontSize: 12, fontWeight: '500', lineHeight: 15 },
   overflow: { fontSize: 11, color: C.faint },
@@ -2020,6 +2052,7 @@ const cal = StyleSheet.create({
   incSaveTxt: { fontSize: 14, color: '#fff', fontWeight: '700' },
   dotRow: { flexDirection: 'row', gap: 2, marginTop: 2 },
   eventDot: { width: 5, height: 5, borderRadius: 3 },
+  timeEventDot: { backgroundColor: '#EF4444' },
   legend: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginTop: 12 },
   legendMobile: { gap: 8 },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: 4 },

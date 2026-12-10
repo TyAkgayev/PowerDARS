@@ -46,6 +46,7 @@ export function AppProvider({ children }) {
   const [accounts, setAccounts] = useState([]);
   const [bills, setBills] = useState([]);
   const [tasks, setTasks] = useState([]);
+  const [timeSensitiveAlerts, setTimeSensitiveAlerts] = useState([]);
   const [darsHistory, setDarsHistory] = useState({});
   const [projectedIncome, setProjectedIncome] = useState({});
   const [loading, setLoading] = useState(true);
@@ -124,6 +125,15 @@ export function AppProvider({ children }) {
       setTasks(snap.docs.map(d => ({ id: d.id, ...d.data() })));
     });
     return unsub;
+  }, [uid]);
+
+  // Time alerts feed the dashboard calendar as well as the Time screen.
+  useEffect(() => {
+    if (!uid) { setTimeSensitiveAlerts([]); return; }
+    return onSnapshot(uCol('timeSensitiveAlerts'), snap => {
+      setTimeSensitiveAlerts(snap.docs.map(d => ({ id: d.id, ...d.data() }))
+        .filter(item => item.status === 'open'));
+    }, () => setTimeSensitiveAlerts([]));
   }, [uid]);
 
   // Bank balance history listener — the old monthly "dars" collection now
@@ -440,7 +450,7 @@ export function AppProvider({ children }) {
 
   return (
     <AppContext.Provider value={{
-      accounts, bills, tasks, darsHistory, loading,
+      accounts, bills, tasks, timeSensitiveAlerts, darsHistory, loading,
       projectedIncome, saveProjectedIncome,
       projectedExpenses, saveProjectedExpenses,
       deferredItems, saveDeferredItems,

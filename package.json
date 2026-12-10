@@ -5,8 +5,12 @@
   "dependencies": {
     "@expo/metro-runtime": "~56.0.12",
     "expo": "~56.0.4",
+    "expo-document-picker": "~56.0.4",
+    "expo-file-system": "~56.0.7",
+    "expo-sharing": "~56.0.13",
     "expo-status-bar": "~56.0.4",
     "firebase": "^12.13.0",
+    "jszip": "^3.10.2",
     "react": "19.2.3",
     "react-dom": "19.2.3",
     "react-native": "0.85.3",
