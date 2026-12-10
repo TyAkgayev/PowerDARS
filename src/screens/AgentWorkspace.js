@@ -35,6 +35,18 @@ const BOT_AVATARS = [{
     require('../../assets/swarm/prismatic-orb/frame-10.png'),
     require('../../assets/swarm/prismatic-orb/frame-11.png'),
     require('../../assets/swarm/prismatic-orb/frame-12.png'),
+    require('../../assets/swarm/prismatic-orb/frame-13.png'),
+    require('../../assets/swarm/prismatic-orb/frame-14.png'),
+    require('../../assets/swarm/prismatic-orb/frame-15.png'),
+    require('../../assets/swarm/prismatic-orb/frame-16.png'),
+    require('../../assets/swarm/prismatic-orb/frame-17.png'),
+    require('../../assets/swarm/prismatic-orb/frame-18.png'),
+    require('../../assets/swarm/prismatic-orb/frame-19.png'),
+    require('../../assets/swarm/prismatic-orb/frame-20.png'),
+    require('../../assets/swarm/prismatic-orb/frame-21.png'),
+    require('../../assets/swarm/prismatic-orb/frame-22.png'),
+    require('../../assets/swarm/prismatic-orb/frame-23.png'),
+    require('../../assets/swarm/prismatic-orb/frame-24.png'),
   ],
 }];
 
