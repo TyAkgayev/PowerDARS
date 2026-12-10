@@ -415,11 +415,6 @@ export default function RNScreen() {
         </View>
       </View>
 
-      {/* CE Progress */}
-      <View style={s.ceCard}>
-        <CEProgress completed={rnProfile.ceCredits} required={rnProfile.ceRequired} />
-      </View>
-
       {/* Notes */}
       {!!rnProfile.notes && (
         <View style={s.notesCard}>
