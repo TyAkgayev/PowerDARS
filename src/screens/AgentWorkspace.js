@@ -580,6 +580,7 @@ function RunPanel({ assignment, onRun, running, onReplan, replanning, control, r
   return <View style={styles.chatPane}>
     <View style={styles.chatHeader}><View style={styles.chatHeaderIcon}><Text style={styles.chatHeaderIconText}>✦</Text></View><View style={styles.chatHeaderCopy}><Text style={styles.chatTitle}>Assignment run</Text><Text style={styles.chatSubtitle}>Plan, execute, and review the swarm’s work</Text></View></View>
     <View style={styles.runStatus}><Text style={styles.fieldLabel}>STATUS</Text><Text style={styles.chatTitle}>{status.replaceAll('_', ' ')}</Text>{assignment.run_id && <Text style={styles.chatSubtitle}>Run {assignment.run_id}</Text>}</View>
+    {!progress && ['planning', 'queued', 'running', 'awaiting_user_input', 'awaiting_user_control'].includes(status) && <View style={styles.chatNotice}><Text style={styles.chatNoticeIcon}>◈</Text><Text style={styles.chatNoticeText}>Live activity is unavailable for this run. Its overall assignment status will keep refreshing.</Text></View>}
     {!!progress && <View style={styles.progressStrip}>
       <View style={styles.progressStripHeader}><Text style={styles.progressStripTitle}>RUN PROGRESS</Text><View style={styles.progressStripStatus}><Text style={styles.progressStripStatusText}>{status.replaceAll('_', ' ')}</Text></View></View>
       <Text style={styles.progressStripMeta}>{progress.run_id ? 'Run ' + progress.run_id : 'Bot activity'}{progressTime(progress.updated_at) ? ' · Updated ' + progressTime(progress.updated_at) : ''}</Text>
