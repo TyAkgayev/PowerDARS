@@ -3,7 +3,6 @@ import { View, Text, TouchableOpacity, StyleSheet, Platform, ScrollView } from '
 
 const NAV = [
   { id: 'dashboard', label: 'Dash',     icon: '🏠' },
-  { id: 'dar',       label: 'DAR',      icon: '📋' },
   { id: 'accounts',  label: 'Accounts', icon: '🏦' },
   { id: 'car',       label: 'Car',      icon: '🚗' },
   { id: 'time',      label: 'Time',     icon: '⏳' },

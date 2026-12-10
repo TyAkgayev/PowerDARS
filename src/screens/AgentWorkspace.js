@@ -1,11 +1,9 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   ActivityIndicator, Alert, Image, KeyboardAvoidingView, Linking, Modal, Platform,
   ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View,
 } from 'react-native';
-import {
-  addDoc, collection, deleteDoc, doc, onSnapshot, serverTimestamp, updateDoc,
-} from 'firebase/firestore';
+import { addDoc, collection, deleteDoc, doc, onSnapshot, serverTimestamp, setDoc } from 'firebase/firestore';
 import { useAuth } from '../context/AuthContext';
 import { auth, db } from '../config/firebase';
 import botTiming from '../../assets/swarm/prismatic-orb/timing.json';
@@ -73,38 +71,10 @@ async function swarmApi(path, options = {}) {
   return data;
 }
 
-function normalizeMessage(message, index = 0) {
-  return {
-    id: String(message.message_id || message.id || `message-${index}`),
-    role: message.role === 'assistant' ? 'assistant' : 'user',
-    text: String(message.content || message.text || ''),
-    status: message.status,
-    runId: message.run_id || message.runId,
-    createdAt: message.created_at || message.createdAt || new Date().toISOString(),
-  };
-}
-
-function timestampValue(value) {
-  return value?.toMillis?.() || (value ? new Date(value).getTime() || 0 : 0);
-}
-
-function shortTime(value) {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
-}
-
-function makeContext(assignment, globalAccounts) {
-  const bots = assignment.bots || [];
-  const localAccounts = assignment.localAccounts || [];
-  return [
-    `ASSIGNMENT: ${assignment.title}`,
-    `PURPOSE: ${assignment.description || 'Not provided.'}`,
-    `SWARM INTERACTION PLAN: ${assignment.interactionPlan || 'Use the specialist roles below, coordinate findings, and return one clear synthesized response.'}`,
-    `SPECIALIST BOTS:\n${bots.length ? bots.map((bot, i) => `${i + 1}. ${bot.name} — ${bot.role}\n   Instructions: ${bot.instructions || 'Use the assignment purpose to guide your work.'}`).join('\n') : 'No specialist bots have been added yet.'}`,
-    `GLOBAL ACCOUNT REFERENCES (visible across assignments; secure connection may still be required):\n${globalAccounts.length ? globalAccounts.map(account => `- ${account.provider}: ${account.displayName} (${account.connectionStatus || 'connection needed'})`).join('\n') : 'None.'}`,
-    `ASSIGNMENT-ONLY ACCOUNT REFERENCES (visible only within this assignment):\n${localAccounts.length ? localAccounts.map(account => `- ${account.provider}: ${account.displayName} (${account.connectionStatus || 'connection needed'})`).join('\n') : 'None.'}`,
-    'Treat the specialist bots as a coordinated team: divide relevant parts of the request by role, reconcile their findings, and give the user a single synthesized answer. Do not claim an account was accessed unless an available tool actually accessed it.',
-  ].join('\n\n').slice(0, 3500);
+function normalizeAssignment(value = {}) {
+  const id = String(value.assignment_id || value.id || '');
+  const bots = Array.isArray(value.bots) ? value.bots.map(bot => ({ ...bot, id: bot.bot_id || bot.id, avatarId: bot.avatarId || DEFAULT_BOT_AVATAR })) : [];
+  return { ...value, result: value.result ?? value.latest_result ?? null, id, assignment_id: id, title: value.name || value.title || 'Untitled assignment', bots };
 }
 
 function Field({ label, value, onChangeText, placeholder, multiline = false, maxLength = 2000 }) {
@@ -138,17 +108,21 @@ function AssignmentForm({ visible, onClose, onSave, saving, initial }) {
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [interactionPlan, setInteractionPlan] = useState('');
+  const [bots, setBots] = useState([{ name: 'Coordinator' }]);
   const [error, setError] = useState('');
   useEffect(() => {
     if (!visible) return;
     setTitle(initial?.title || '');
     setDescription(initial?.description || '');
     setInteractionPlan(initial?.interactionPlan || '');
+    setBots([{ name: 'Coordinator' }]);
     setError('');
   }, [visible, initial]);
   const submit = () => {
     if (!title.trim()) { setError('Add a name for this assignment.'); return; }
-    onSave({ title: title.trim(), description: description.trim(), interactionPlan: interactionPlan.trim() }, setError);
+    const cleanBots = bots.map(bot => bot.name.trim()).filter(Boolean);
+    if (!cleanBots.length) { setError('Add at least one bot.'); return; }
+    onSave({ name: title.trim(), description: [description.trim(), interactionPlan.trim() ? `How the bots should work together: ${interactionPlan.trim()}` : ''].filter(Boolean).join('\n\n'), bots: cleanBots.map((name, index) => ({ bot_id: `${name.toLowerCase().replace(/[^a-z0-9_-]+/g, '_').replace(/^[^a-z]+/, 'bot_').slice(0, 48)}_${index + 1}`, name })) }, setError);
   };
   return <Sheet visible={visible} onClose={onClose}>
     <View style={styles.modalTop}>
@@ -156,10 +130,13 @@ function AssignmentForm({ visible, onClose, onSave, saving, initial }) {
       <TouchableOpacity accessibilityLabel="Close" onPress={onClose} style={styles.closeButton}><Text style={styles.closeText}>×</Text></TouchableOpacity>
     </View>
     <Text style={styles.modalTitle}>{initial ? 'Edit assignment' : 'Create an assignment'}</Text>
-    <Text style={styles.modalCopy}>Assignments are projects. Define the goal and how your specialist bots should work together.</Text>
+    <Text style={styles.modalCopy}>Describe the project and name 1–10 specialist bots. The Swarm API will generate their initial instructions.</Text>
     <Field label="Assignment name" value={title} onChangeText={setTitle} placeholder="e.g. Plan my move" maxLength={80} />
     <Field label="What should the swarm accomplish?" value={description} onChangeText={setDescription} placeholder="Describe the outcome you want." multiline />
     <Field label="How should the bots interact?" value={interactionPlan} onChangeText={setInteractionPlan} placeholder="e.g. Research first, have the planner compare options, then have the reviewer check the final recommendation." multiline />
+    <Text style={styles.fieldLabel}>Bots · {bots.length} of 10</Text>
+    {bots.map((bot, index) => <View key={index} style={styles.botNameInputRow}><AnimatedBotAvatar avatarId={DEFAULT_BOT_AVATAR} size={34} /><TextInput accessibilityLabel={`Bot ${index + 1} name`} value={bot.name} onChangeText={name => setBots(current => current.map((item, i) => i === index ? { name } : item))} placeholder={index === 0 ? 'e.g. Coordinator' : `Bot ${index + 1}`} placeholderTextColor={C.faint} style={[styles.input, { flex: 1 }]} maxLength={80} />{bots.length > 1 && <TouchableOpacity accessibilityLabel={`Remove bot ${index + 1}`} onPress={() => setBots(current => current.filter((_, i) => i !== index))} style={styles.smallRemove}><Text style={styles.smallRemoveText}>×</Text></TouchableOpacity>}</View>)}
+    {bots.length < 10 && <TouchableOpacity onPress={() => setBots(current => [...current, { name: '' }])} style={styles.localAddButton}><Text style={styles.localAddText}>＋ Add another bot</Text></TouchableOpacity>}
     {!!error && <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>}
     <View style={styles.modalActions}>
       <TouchableOpacity onPress={onClose} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>Cancel</Text></TouchableOpacity>
@@ -171,38 +148,29 @@ function AssignmentForm({ visible, onClose, onSave, saving, initial }) {
 }
 
 function BotForm({ visible, onClose, onSave, saving, initial }) {
-  const [name, setName] = useState('');
-  const [role, setRole] = useState('');
   const [instructions, setInstructions] = useState('');
-  const [avatarId, setAvatarId] = useState(DEFAULT_BOT_AVATAR);
   const [error, setError] = useState('');
   useEffect(() => {
     if (!visible) return;
-    setName(initial?.name || ''); setRole(initial?.role || '');
-    setInstructions(initial?.instructions || ''); setAvatarId(initial?.avatarId || DEFAULT_BOT_AVATAR); setError('');
+    setInstructions(initial?.instructions || ''); setError('');
   }, [visible, initial]);
   const submit = () => {
-    if (!name.trim() || !role.trim()) { setError('Add a bot name and its responsibility.'); return; }
-    onSave({ id: initial?.id || `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, name: name.trim(), role: role.trim(), instructions: instructions.trim(), avatarId }, setError);
+    if (!instructions.trim()) { setError('Add instructions for this bot.'); return; }
+    onSave({ ...initial, instructions: instructions.trim() }, setError);
   };
   return <Sheet visible={visible} onClose={onClose}>
     <View style={styles.modalTop}>
       <View style={styles.modalIcon}><Text style={styles.modalIconText}>◈</Text></View>
       <TouchableOpacity accessibilityLabel="Close" onPress={onClose} style={styles.closeButton}><Text style={styles.closeText}>×</Text></TouchableOpacity>
     </View>
-    <Text style={styles.modalTitle}>{initial ? 'Edit bot role' : 'Add a bot to this assignment'}</Text>
-    <Text style={styles.modalCopy}>Bots are specialist roles inside this assignment. Users chat with the assignment swarm, not with individual bots.</Text>
-    <Field label="Bot name" value={name} onChangeText={setName} placeholder="e.g. Researcher" maxLength={80} />
-    <Field label="Responsibility" value={role} onChangeText={setRole} placeholder="What part of the work does this bot own?" />
+    <Text style={styles.modalTitle}>Edit {initial?.name || 'bot'} instructions</Text>
+    <Text style={styles.modalCopy}>These instructions are sent to the Swarm API for this bot.</Text>
     <Field label="Bot instructions" value={instructions} onChangeText={setInstructions} placeholder="Guidance this specialist should follow." multiline />
-    <Text style={styles.fieldLabel}>Bot look · 1 available</Text>
-    <View style={styles.avatarChoices}>{BOT_AVATARS.map(avatar => <TouchableOpacity key={avatar.id} accessibilityRole="button" accessibilityState={{ selected: avatarId === avatar.id }} onPress={() => setAvatarId(avatar.id)} style={[styles.avatarChoice, avatarId === avatar.id && styles.avatarChoiceSelected]}><AnimatedBotAvatar avatarId={avatar.id} size={58} /><Text style={[styles.avatarChoiceName, avatarId === avatar.id && styles.avatarChoiceNameSelected]}>{avatar.name}</Text>{avatarId === avatar.id && <Text style={styles.avatarChoiceCheck}>✓</Text>}</TouchableOpacity>)}</View>
-    <Text style={styles.avatarPickerHint}>More bot looks can be added from your other animation files.</Text>
     {!!error && <Text accessibilityRole="alert" style={styles.errorText}>{error}</Text>}
     <View style={styles.modalActions}>
       <TouchableOpacity onPress={onClose} style={styles.secondaryButton}><Text style={styles.secondaryButtonText}>Cancel</Text></TouchableOpacity>
       <TouchableOpacity disabled={saving} onPress={submit} style={[styles.primaryButton, saving && styles.disabled]}>
-        {saving ? <ActivityIndicator color={C.white} /> : <Text style={styles.primaryButtonText}>{initial ? 'Save bot' : 'Add bot'}</Text>}
+        {saving ? <ActivityIndicator color={C.white} /> : <Text style={styles.primaryButtonText}>Save instructions</Text>}
       </TouchableOpacity>
     </View>
   </Sheet>;
@@ -245,141 +213,114 @@ function AccountRow({ account, onRemove }) {
   </View>;
 }
 
-function MessageRow({ message }) {
-  const user = message.role === 'user';
-  return <View style={[styles.messageRow, user && styles.messageRowUser]}>
-    {!user && <View style={styles.botAvatar}><Text style={styles.botAvatarText}>✦</Text></View>}
-    <View style={[styles.messageColumn, user && styles.messageColumnUser]}>
-      {!user && <Text style={styles.messageSpeaker}>Assignment swarm</Text>}
-      <View style={[styles.messageBubble, user ? styles.userBubble : styles.assistantBubble]}><Text style={[styles.messageText, user && styles.userMessageText]}>{message.text}</Text></View>
-      <Text style={[styles.messageMeta, user && styles.messageMetaUser]}>{message.status === 'queued' ? 'Queued' : message.status === 'running' ? 'Working…' : message.status === 'failed' ? 'Failed' : shortTime(message.createdAt)}</Text>
-    </View>
-  </View>;
-}
-
 export default function AgentWorkspace({ isMobile }) {
   const { uid } = useAuth();
   const [assignments, setAssignments] = useState([]);
   const [globalAccounts, setGlobalAccounts] = useState([]);
   const [selectedId, setSelectedId] = useState(null);
-  const [messages, setMessages] = useState([]);
   const [control, setControl] = useState(null);
   const [resumeNote, setResumeNote] = useState('I finished the requested step.');
   const [resuming, setResuming] = useState(false);
-  const [draft, setDraft] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const [sending, setSending] = useState(false);
+  const [running, setRunning] = useState(false);
   const [showAssignmentForm, setShowAssignmentForm] = useState(false);
-  const [editingAssignment, setEditingAssignment] = useState(null);
   const [showBotForm, setShowBotForm] = useState(false);
   const [editingBot, setEditingBot] = useState(null);
   const [showAccounts, setShowAccounts] = useState(false);
   const [accountScope, setAccountScope] = useState('global');
   const [showAccountForm, setShowAccountForm] = useState(false);
-  const [chatReload, setChatReload] = useState(0);
+  const [localAccounts, setLocalAccounts] = useState([]);
+  const [resumeRunId, setResumeRunId] = useState(null);
 
   useEffect(() => {
     if (!uid) { setAssignments([]); setGlobalAccounts([]); setLoading(false); return undefined; }
     setLoading(true); setLoadError('');
-    const unsubAssignments = onSnapshot(collection(db, 'users', uid, 'swarmAssignments'), snapshot => {
-      const list = snapshot.docs.map(item => ({ id: item.id, ...item.data() }))
-        .sort((a, b) => timestampValue(b.updatedAt || b.createdAt) - timestampValue(a.updatedAt || a.createdAt));
-      setAssignments(list); setLoading(false);
-      setSelectedId(current => current && list.some(item => item.id === current) ? current : list[0]?.id || null);
-    }, () => { setLoadError('Unable to load your assignments.'); setLoading(false); });
     const unsubAccounts = onSnapshot(collection(db, 'users', uid, 'swarmAccounts'), snapshot => {
       setGlobalAccounts(snapshot.docs.map(item => ({ id: item.id, ...item.data() }))
         .sort((a, b) => (a.displayName || '').localeCompare(b.displayName || '')));
     }, () => setError('Unable to load global accounts.'));
-    return () => { unsubAssignments(); unsubAccounts(); };
+    let active = true;
+    swarmApi('/assignments').then(data => {
+      if (!active) return;
+      const list = (Array.isArray(data) ? data : data.assignments || []).map(normalizeAssignment);
+      setAssignments(list); setLoading(false);
+      setSelectedId(current => current && list.some(item => item.id === current) ? current : list[0]?.id || null);
+    }).catch(e => { if (active) { setLoadError(e.message || 'Unable to load assignments.'); setLoading(false); } });
+    return () => { active = false; unsubAccounts(); };
   }, [uid]);
 
   const selected = assignments.find(item => item.id === selectedId) || null;
-  const chatAgentId = selected?.swarmAgentId || '';
-
+  const assignmentStatus = selected?.status || '';
+  useEffect(() => { setControl(null); setResumeRunId(selected?.run_id || null); }, [selectedId]);
   useEffect(() => {
-    let active = true;
-    setMessages([]); setError(''); setControl(null);
-    if (!uid || !selectedId || !chatAgentId) return undefined;
-    swarmApi(`/agents/${encodeURIComponent(chatAgentId)}/messages?limit=200`).then(data => {
-      if (!active) return;
-      const rows = (Array.isArray(data) ? data : data.messages || []).map(normalizeMessage);
-      setMessages(rows);
-    }).catch(e => { if (active) setError(e.message || 'Unable to load this assignment chat.'); });
-    return () => { active = false; };
-  }, [uid, selectedId, chatAgentId, chatReload]);
-
-  const pending = messages.findLast ? messages.findLast(message => message.role === 'user' && message.runId && ['queued', 'running', 'awaiting_user_control'].includes(message.status)) : [...messages].reverse().find(message => message.role === 'user' && message.runId && ['queued', 'running', 'awaiting_user_control'].includes(message.status));
+    if (!uid || !selectedId) { setLocalAccounts([]); return undefined; }
+    return onSnapshot(doc(db, 'users', uid, 'swarmAssignmentMeta', selectedId), snapshot => {
+      setLocalAccounts(snapshot.exists() ? snapshot.data().localAccounts || [] : []);
+    }, () => setLocalAccounts([]));
+  }, [uid, selectedId]);
   useEffect(() => {
-    if (!selectedId || !chatAgentId || !pending?.runId) return undefined;
-    if (pending.status === 'awaiting_user_control' && control?.runId === pending.runId) return undefined;
+    if (!selectedId || !['planning', 'queued', 'running', 'awaiting_user_input', 'awaiting_user_control'].includes(assignmentStatus)) return undefined;
     let active = true; let timer;
     const poll = async () => {
       try {
-        const data = await swarmApi(`/agents/${encodeURIComponent(chatAgentId)}/messages?limit=200`);
+        const data = await swarmApi(`/assignments/${encodeURIComponent(selectedId)}`);
         if (!active) return;
-        const rows = (Array.isArray(data) ? data : data.messages || []).map(normalizeMessage);
-        setMessages(rows);
-        const userRow = rows.find(row => row.id === pending.id || row.runId === pending.runId);
-        if (userRow?.status === 'awaiting_user_control' && userRow.runId) {
-          const session = await swarmApi(`/runs/${encodeURIComponent(userRow.runId)}/control`);
+        const latest = normalizeAssignment(data.assignment || data);
+        setAssignments(current => current.map(item => item.id === latest.id ? { ...item, ...latest } : item));
+        if (latest.status === 'awaiting_user_control' && latest.run_id && control?.runId !== latest.run_id) {
+          const session = await swarmApi(`/runs/${encodeURIComponent(latest.run_id)}/control`);
           if (!active) return;
           const url = session.desktop_url || session.desktopUrl;
           if (!url || !/^https:\/\//i.test(url)) throw new Error('The agent returned an invalid desktop link.');
-          setControl({ runId: userRow.runId, url });
-          return;
+          setControl({ runId: latest.run_id, url }); setResumeRunId(latest.run_id);
         }
-        const hasReply = rows.some(row => row.role === 'assistant' && timestampValue(row.createdAt) >= timestampValue(pending.createdAt));
-        if (!(userRow?.status === 'failed' || userRow?.status === 'completed' && hasReply)) timer = setTimeout(poll, POLL_MS);
-      } catch (e) { if (active) { setError(e.message || 'Unable to refresh the swarm reply.'); timer = setTimeout(poll, POLL_MS * 2); } }
+        if (latest.status === 'awaiting_user_input' && latest.run_id) setResumeRunId(latest.run_id);
+        if (['planning', 'queued', 'running', 'awaiting_user_input', 'awaiting_user_control'].includes(latest.status)) timer = setTimeout(poll, POLL_MS);
+      } catch (e) { if (active) { setError(e.message || 'Unable to refresh assignment status.'); timer = setTimeout(poll, POLL_MS * 2); } }
     };
     timer = setTimeout(poll, POLL_MS);
     return () => { active = false; clearTimeout(timer); };
-  }, [selectedId, chatAgentId, pending?.id, pending?.runId, pending?.status, control?.runId]);
+  }, [selectedId, assignmentStatus, control?.runId]);
 
   const createAssignment = async (values, reportError) => {
     if (!uid) { reportError('Sign in before creating an assignment.'); return; }
     setBusy(true);
     try {
-      const ref = await addDoc(collection(db, 'users', uid, 'swarmAssignments'), {
-        ...values, bots: [], localAccounts: [], swarmAgentId: null,
-        createdAt: serverTimestamp(), updatedAt: serverTimestamp(),
-      });
-      setSelectedId(ref.id); setMessages([]); setShowAssignmentForm(false);
-    } catch (e) { reportError(e.message || 'Unable to save the assignment.'); }
-    finally { setBusy(false); }
-  };
-
-  const saveAssignment = async (values, reportError) => {
-    if (!selected || !uid) return;
-    setBusy(true);
-    try {
-      await updateDoc(doc(db, 'users', uid, 'swarmAssignments', selected.id), { ...values, updatedAt: serverTimestamp() });
-      setShowAssignmentForm(false); setEditingAssignment(null);
-    } catch (e) { reportError(e.message || 'Unable to update the assignment.'); }
+      const created = await swarmApi('/assignments', { method: 'POST', body: JSON.stringify(values) });
+      const id = created.assignment_id;
+      if (!id) throw new Error('The Swarm API did not return an assignment ID.');
+      const initial = normalizeAssignment({ ...values, assignment_id: id, status: created.status || 'planning', planning_run_id: created.planning_run_id });
+      setAssignments(current => [initial, ...current]); setSelectedId(id); setShowAssignmentForm(false);
+    } catch (e) { reportError(e.message || 'Unable to create the assignment.'); }
     finally { setBusy(false); }
   };
 
   const saveBot = async (bot, reportError) => {
-    if (!selected || !uid) return;
+    if (!selected) return;
     setBusy(true);
     try {
-      const bots = [...(selected.bots || [])];
-      const index = bots.findIndex(item => item.id === bot.id);
-      if (index >= 0) bots[index] = bot; else bots.push(bot);
-      await updateDoc(doc(db, 'users', uid, 'swarmAssignments', selected.id), { bots, updatedAt: serverTimestamp() });
+      const updated = await swarmApi(`/assignments/${encodeURIComponent(selected.id)}/bots/${encodeURIComponent(bot.bot_id)}`, { method: 'PATCH', body: JSON.stringify({ instructions: bot.instructions }) });
+      const latest = normalizeAssignment(updated.assignment || updated);
+      setAssignments(current => current.map(item => item.id === selected.id ? { ...item, ...latest } : item));
       setShowBotForm(false); setEditingBot(null);
     } catch (e) { reportError(e.message || 'Unable to save the bot role.'); }
     finally { setBusy(false); }
   };
 
-  const removeBot = async botId => {
-    if (!selected || !uid) return;
-    try { await updateDoc(doc(db, 'users', uid, 'swarmAssignments', selected.id), { bots: selected.bots.filter(bot => bot.id !== botId), updatedAt: serverTimestamp() }); }
-    catch { setError('Unable to remove this bot.'); }
+  const runAssignment = async () => {
+    if (!selected || selected.status !== 'ready' || running) return;
+    setRunning(true); setError('');
+    try {
+      const accepted = await swarmApi(`/assignments/${encodeURIComponent(selected.id)}/runs`, { method: 'POST' });
+      setAssignments(current => current.map(item => item.id === selected.id ? { ...item, run_id: accepted.run_id, status: accepted.status || 'queued' } : item));
+      const latest = await swarmApi(`/assignments/${encodeURIComponent(selected.id)}`);
+      const fetched = normalizeAssignment(latest.assignment || latest);
+      setAssignments(current => current.map(item => item.id === selected.id ? { ...item, ...fetched, run_id: accepted.run_id || fetched.run_id, status: ['ready', 'needs_accounts'].includes(fetched.status) || !fetched.status ? (accepted.status || 'queued') : fetched.status } : item));
+    } catch (e) { setError(e.message || 'Unable to run this assignment.'); }
+    finally { setRunning(false); }
   };
 
   const addAccount = async (account, reportError) => {
@@ -389,8 +330,8 @@ export default function AgentWorkspace({ isMobile }) {
       if (accountScope === 'global') {
         await addDoc(collection(db, 'users', uid, 'swarmAccounts'), { ...account, createdAt: serverTimestamp(), updatedAt: serverTimestamp() });
       } else if (selected) {
-        const localAccounts = [...(selected.localAccounts || []), { ...account, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }];
-        await updateDoc(doc(db, 'users', uid, 'swarmAssignments', selected.id), { localAccounts, updatedAt: serverTimestamp() });
+        const next = [...localAccounts, { ...account, id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}` }];
+        await setDoc(doc(db, 'users', uid, 'swarmAssignmentMeta', selected.id), { localAccounts: next }, { merge: true });
       }
       setShowAccountForm(false);
     } catch (e) { reportError(e.message || 'Unable to add this account reference.'); }
@@ -413,53 +354,28 @@ export default function AgentWorkspace({ isMobile }) {
 
   const removeLocalAccount = async accountId => {
     if (!selected || !uid || !await confirmRemove('Remove this account reference from this assignment?')) return;
-    try { await updateDoc(doc(db, 'users', uid, 'swarmAssignments', selected.id), { localAccounts: (selected.localAccounts || []).filter(account => account.id !== accountId), updatedAt: serverTimestamp() }); }
+    try { await setDoc(doc(db, 'users', uid, 'swarmAssignmentMeta', selected.id), { localAccounts: localAccounts.filter(account => account.id !== accountId) }, { merge: true }); }
     catch { setError('Unable to remove the account reference.'); }
   };
 
-  const sendMessage = async () => {
-    const content = draft.trim();
-    if (!content || !selected || sending || !uid) return;
-    setSending(true); setError(''); setDraft('');
-    const localId = `local-${Date.now()}`;
-    setMessages(current => [...current, { id: localId, role: 'user', text: content, createdAt: new Date().toISOString(), status: 'queued', localPending: true }]);
-    try {
-      let agentId = selected.swarmAgentId;
-      if (!agentId) {
-        const created = await swarmApi('/agents', { method: 'POST', body: JSON.stringify({ name: `${selected.title} Swarm`, instructions: makeContext(selected, globalAccounts) }) });
-        agentId = created.agent_id || created.id;
-        if (!agentId) throw new Error('The Swarm API did not return an agent ID.');
-        await updateDoc(doc(db, 'users', uid, 'swarmAssignments', selected.id), { swarmAgentId: agentId, updatedAt: serverTimestamp() });
-        setAssignments(current => current.map(item => item.id === selected.id ? { ...item, swarmAgentId: agentId } : item));
-      }
-      const accepted = await swarmApi(`/agents/${encodeURIComponent(agentId)}/messages`, {
-        method: 'POST',
-        body: JSON.stringify({ content: `${makeContext(selected, globalAccounts)}\n\nUSER REQUEST:\n${content}` }),
-      });
-      setMessages(current => current.map(message => message.id === localId ? {
-        ...message, id: accepted.message_id || localId, runId: accepted.run_id, status: accepted.status || 'queued', localPending: false,
-      } : message));
-      setChatReload(value => value + 1);
-    } catch (e) {
-      setMessages(current => current.map(message => message.id === localId ? { ...message, status: 'failed' } : message));
-      setError(e.message || 'Unable to send this assignment request.');
-    } finally { setSending(false); }
-  };
-
   const resumeSwarm = async () => {
-    if (!control || !selected || !uid) return;
+    if (!resumeRunId || !selected || !uid) return;
     setResuming(true); setError('');
     try {
-      await swarmApi(`/runs/${encodeURIComponent(control.runId)}/resume`, {
-        method: 'POST', body: JSON.stringify({ note: resumeNote.trim() || 'I finished the requested step.' }),
+      const interrupt = selected.result?.interrupt || {};
+      const isQuestion = selected.status === 'awaiting_user_input';
+      const body = isQuestion ? { answer: resumeNote.trim() } : { note: resumeNote.trim() || 'I finished the requested step.' };
+      if (isQuestion && !body.answer) { setError('Enter an answer before resuming.'); return; }
+      await swarmApi(`/runs/${encodeURIComponent(resumeRunId)}/resume`, {
+        method: 'POST', body: JSON.stringify(body),
       });
-      setMessages(current => current.map(message => message.runId === control.runId ? { ...message, status: 'running' } : message));
-      setControl(null); setChatReload(value => value + 1);
+      setControl(null);
+      setAssignments(current => current.map(item => item.id === selected.id ? { ...item, status: 'running' } : item));
     } catch (e) { setError(e.message || 'Unable to resume the assignment swarm.'); }
     finally { setResuming(false); }
   };
 
-  const openAssignmentForm = () => { setEditingAssignment(null); setShowAssignmentForm(true); };
+  const openAssignmentForm = () => setShowAssignmentForm(true);
   const openBotForm = bot => { setEditingBot(bot || null); setShowBotForm(true); };
   const openAccountForm = scope => { setAccountScope(scope); setShowAccountForm(true); };
   const showAssignmentDetail = !isMobile || !!selected;
@@ -497,50 +413,49 @@ export default function AgentWorkspace({ isMobile }) {
       {selected ? <>
         <View style={styles.detailHeader}>
           {isMobile && <TouchableOpacity accessibilityLabel="Back to assignments" onPress={() => setSelectedId(null)} style={styles.backButton}><Text style={styles.backButtonText}>‹</Text></TouchableOpacity>}
-          <View style={styles.detailHeaderCopy}><Text style={styles.detailTitle}>{selected.title}</Text><Text style={styles.detailSubtitle}>Assignment · {(selected.bots || []).length} specialist {(selected.bots || []).length === 1 ? 'bot' : 'bots'}</Text></View>
-          <TouchableOpacity onPress={() => { setEditingAssignment(selected); setShowAssignmentForm(true); }} style={styles.headerAction}><Text style={styles.headerActionText}>Edit</Text></TouchableOpacity>
+          <View style={styles.detailHeaderCopy}><Text style={styles.detailTitle}>{selected.title}</Text><Text style={styles.detailSubtitle}>{selected.status || 'Assignment'} · {(selected.bots || []).length} specialist {(selected.bots || []).length === 1 ? 'bot' : 'bots'}</Text></View>
         </View>
         {!!error && <View accessibilityRole="alert" style={styles.errorBanner}><Text style={styles.errorText}>{error}</Text></View>}
         {isMobile ? <ScrollView style={styles.mobileDetailScroll} contentContainerStyle={styles.mobileDetailContent} keyboardShouldPersistTaps="handled">
-          <AssignmentDetails assignment={selected} globalAccounts={globalAccounts} onAddBot={() => openBotForm()} onEditBot={openBotForm} onRemoveBot={removeBot} onAddLocal={() => openAccountForm('local')} onRemoveLocal={removeLocalAccount} onManageGlobal={() => setShowAccounts(true)} />
-          <ChatPanel messages={messages} draft={draft} setDraft={setDraft} sendMessage={sendMessage} sending={sending} assignment={selected} onRefresh={() => setChatReload(v => v + 1)} control={control} resumeNote={resumeNote} setResumeNote={setResumeNote} resumeSwarm={resumeSwarm} resuming={resuming} />
+          <AssignmentDetails assignment={{ ...selected, localAccounts }} globalAccounts={globalAccounts} onEditBot={openBotForm} onAddLocal={() => openAccountForm('local')} onRemoveLocal={removeLocalAccount} onManageGlobal={() => setShowAccounts(true)} />
+          <RunPanel assignment={selected} onRun={runAssignment} running={running} control={control} resumeNote={resumeNote} setResumeNote={setResumeNote} resumeSwarm={resumeSwarm} resuming={resuming} />
         </ScrollView> : <View style={styles.detailColumns}>
           <ScrollView style={styles.detailInfoScroll} contentContainerStyle={styles.detailInfoContent}>
-            <AssignmentDetails assignment={selected} globalAccounts={globalAccounts} onAddBot={() => openBotForm()} onEditBot={openBotForm} onRemoveBot={removeBot} onAddLocal={() => openAccountForm('local')} onRemoveLocal={removeLocalAccount} onManageGlobal={() => setShowAccounts(true)} />
+            <AssignmentDetails assignment={{ ...selected, localAccounts }} globalAccounts={globalAccounts} onEditBot={openBotForm} onAddLocal={() => openAccountForm('local')} onRemoveLocal={removeLocalAccount} onManageGlobal={() => setShowAccounts(true)} />
           </ScrollView>
-          <ChatPanel messages={messages} draft={draft} setDraft={setDraft} sendMessage={sendMessage} sending={sending} assignment={selected} onRefresh={() => setChatReload(v => v + 1)} control={control} resumeNote={resumeNote} setResumeNote={setResumeNote} resumeSwarm={resumeSwarm} resuming={resuming} />
+          <RunPanel assignment={selected} onRun={runAssignment} running={running} control={control} resumeNote={resumeNote} setResumeNote={setResumeNote} resumeSwarm={resumeSwarm} resuming={resuming} />
         </View>}
       </> : <View style={styles.firstAssignment}>
         <View style={styles.firstAssignmentIcon}><Text style={styles.firstAssignmentSparkle}>✦</Text></View>
         <Text style={styles.firstAssignmentEyebrow}>YOUR SWARM WORKSPACE</Text>
         <Text style={styles.firstAssignmentTitle}>Create my first assignment</Text>
-        <Text style={styles.firstAssignmentCopy}>Turn a project into a coordinated swarm. Describe the outcome, create specialist bots, and set how they work together. Then talk to the assignment to direct the whole team.</Text>
+        <Text style={styles.firstAssignmentCopy}>Turn a project into a coordinated swarm. Describe the outcome, define specialist bots, and set how they work together.</Text>
         <TouchableOpacity onPress={openAssignmentForm} style={styles.primaryButton}><Text style={styles.primaryButtonText}>Create my first assignment</Text><Text style={styles.buttonArrow}>→</Text></TouchableOpacity>
-        <View style={styles.foundationNote}><Text style={styles.foundationNoteTitle}>Built for coordinated work</Text><Text style={styles.foundationNoteCopy}>Each assignment keeps its bot blueprint, swarm conversation, and private account references together. Global account references are shared across assignments.</Text></View>
+        <View style={styles.foundationNote}><Text style={styles.foundationNoteTitle}>Built for coordinated work</Text><Text style={styles.foundationNoteCopy}>Each assignment keeps its generated bot plan, run status, and results together. Account connections are not yet supported by the Swarm API.</Text></View>
       </View>}
     </View>}
 
-    <AssignmentForm visible={showAssignmentForm} onClose={() => { setShowAssignmentForm(false); setEditingAssignment(null); }} onSave={editingAssignment ? saveAssignment : createAssignment} saving={busy} initial={editingAssignment} />
+    <AssignmentForm visible={showAssignmentForm} onClose={() => setShowAssignmentForm(false)} onSave={createAssignment} saving={busy} />
     <BotForm visible={showBotForm} onClose={() => { setShowBotForm(false); setEditingBot(null); }} onSave={saveBot} saving={busy} initial={editingBot} />
     <AccountForm visible={showAccountForm} onClose={() => setShowAccountForm(false)} onSave={addAccount} saving={busy} scope={accountScope} />
     {accountManager}
   </View>;
 }
 
-function AssignmentDetails({ assignment, globalAccounts, onAddBot, onEditBot, onRemoveBot, onAddLocal, onRemoveLocal, onManageGlobal }) {
+function AssignmentDetails({ assignment, globalAccounts, onEditBot, onAddLocal, onRemoveLocal, onManageGlobal }) {
   const bots = assignment.bots || [];
   const localAccounts = assignment.localAccounts || [];
   return <View style={styles.detailsStack}>
     <View style={styles.summaryCard}>
       <SectionHeader title="Assignment brief" />
       <Text style={styles.summaryCopy}>{assignment.description || 'Add a description so the bots know what this project should accomplish.'}</Text>
-      <Text style={styles.planLabel}>BOT INTERACTION PLAN</Text>
-      <Text style={styles.planCopy}>{assignment.interactionPlan || 'Describe how the specialist bots should divide the work and combine their findings.'}</Text>
+      <Text style={styles.planLabel}>SWARM STATUS</Text>
+      <Text style={styles.planCopy}>{assignment.status || 'planning'}{assignment.missing_accounts?.length ? ` · Missing accounts: ${assignment.missing_accounts.join(', ')}` : ''}</Text>
     </View>
     <View style={styles.sectionCard}>
-      <SectionHeader title={`Specialist bots · ${bots.length}`} action="＋ Add bot" onAction={onAddBot} />
-      {!bots.length ? <View style={styles.emptySection}><Text style={styles.emptySectionTitle}>No bots in this assignment yet</Text><Text style={styles.emptySectionCopy}>Add specialist roles. You’ll direct them together through the assignment chat.</Text><TouchableOpacity onPress={onAddBot} style={styles.inlinePrimary}><Text style={styles.inlinePrimaryText}>Create the first bot</Text></TouchableOpacity></View> : bots.map((bot, index) => <View key={bot.id} style={styles.botCard}>
-        <View style={styles.botCardTop}><View style={styles.botAvatarWrap}><AnimatedBotAvatar avatarId={bot.avatarId} size={44} /><View style={styles.botNumber}><Text style={styles.botNumberText}>{String(index + 1).padStart(2, '0')}</Text></View></View><View style={styles.botCardTitleWrap}><Text style={styles.botName}>{bot.name}</Text><Text style={styles.botRole}>{bot.role}</Text></View><TouchableOpacity onPress={() => onEditBot(bot)} style={styles.smallAction}><Text style={styles.smallActionText}>Edit</Text></TouchableOpacity><TouchableOpacity onPress={() => onRemoveBot(bot.id)} style={styles.smallRemove}><Text style={styles.smallRemoveText}>×</Text></TouchableOpacity></View>
+      <SectionHeader title={`Specialist bots · ${bots.length}`} />
+      {!bots.length ? <View style={styles.emptySection}><Text style={styles.emptySectionTitle}>No bots were returned</Text><Text style={styles.emptySectionCopy}>Refresh the assignment after planning completes.</Text></View> : bots.map((bot, index) => <View key={bot.id} style={styles.botCard}>
+        <View style={styles.botCardTop}><View style={styles.botAvatarWrap}><AnimatedBotAvatar avatarId={bot.avatarId} size={44} /><View style={styles.botNumber}><Text style={styles.botNumberText}>{String(index + 1).padStart(2, '0')}</Text></View></View><View style={styles.botCardTitleWrap}><Text style={styles.botName}>{bot.name}</Text><Text style={styles.botRole}>{bot.bot_id}</Text></View><TouchableOpacity disabled={!['ready', 'needs_accounts'].includes(assignment.status)} onPress={() => onEditBot(bot)} style={[styles.smallAction, !['ready', 'needs_accounts'].includes(assignment.status) && styles.disabled]}><Text style={styles.smallActionText}>Instructions</Text></TouchableOpacity></View>
         {!!bot.instructions && <Text style={styles.botInstructions}>{bot.instructions}</Text>}
         <Text style={styles.botNoChat}>Included in assignment swarm · no individual chat</Text>
       </View>)}
@@ -555,7 +470,7 @@ function AssignmentDetails({ assignment, globalAccounts, onAddBot, onEditBot, on
       <Text style={styles.scopeLabel}>THIS ASSIGNMENT ONLY</Text>
       {localAccounts.length ? localAccounts.map(account => <AccountRow key={account.id} account={account} onRemove={() => onRemoveLocal(account.id)} />) : <Text style={styles.emptyInline}>No assignment-only accounts added.</Text>}
       <TouchableOpacity onPress={onAddLocal} style={styles.localAddButton}><Text style={styles.localAddText}>＋ Add account for this assignment</Text></TouchableOpacity>
-      <Text style={styles.connectionFootnote}>Account references set visibility. Secure sign-in and credential access need a Swarm credential connection.</Text>
+      <Text style={styles.connectionFootnote}>These account labels stay in this app and are not sent to the Swarm API. Credential access and account linking are not available yet.</Text>
     </View>
     <View style={styles.blueprintCard}><Text style={styles.blueprintTitle}>Swarm blueprint</Text><Text style={styles.blueprintCopy}>Your bot roles and interaction plan are saved with this assignment and included with chat requests. The current API handles one assignment conversation; true multi-bot LangGraph runs need a swarm-run endpoint.</Text></View>
   </View>;
@@ -565,19 +480,32 @@ function SectionHeader({ title, action, onAction }) {
   return <View style={styles.sectionHeader}><Text style={styles.sectionTitle}>{title}</Text>{!!action && <TouchableOpacity onPress={onAction} style={styles.sectionAction}><Text style={styles.sectionActionText}>{action}</Text></TouchableOpacity>}</View>;
 }
 
-function ChatPanel({ messages, draft, setDraft, sendMessage, sending, assignment, onRefresh, control, resumeNote, setResumeNote, resumeSwarm, resuming }) {
+function RunPanel({ assignment, onRun, running, control, resumeNote, setResumeNote, resumeSwarm, resuming }) {
+  const status = assignment.status || 'planning';
+  const interrupt = assignment.result?.interrupt || {};
+  const result = assignment.result;
+  const showResume = ['awaiting_user_input', 'awaiting_user_control'].includes(status);
+  const output = result ? (typeof result === 'string' ? result : result.summary || result.message || JSON.stringify(result, null, 2)) : '';
   return <View style={styles.chatPane}>
-    <View style={styles.chatHeader}><View style={styles.chatHeaderIcon}><Text style={styles.chatHeaderIconText}>✦</Text></View><View style={styles.chatHeaderCopy}><Text style={styles.chatTitle}>Assignment chat</Text><Text style={styles.chatSubtitle}>One conversation for the whole swarm</Text></View><TouchableOpacity onPress={onRefresh} style={styles.refreshButton}><Text style={styles.refreshText}>↻</Text></TouchableOpacity></View>
-    <View style={styles.chatNotice}><Text style={styles.chatNoticeIcon}>◈</Text><Text style={styles.chatNoticeText}>{(assignment.bots || []).length ? `${assignment.bots.length} bot roles included in the assignment context.` : 'Add specialist bots to define the swarm roles for this assignment.'}</Text></View>
-    {!!control && <View style={styles.controlCard}><Text style={styles.controlTitle}>The swarm needs you to take control</Text><Text style={styles.controlCopy}>Finish the requested step, then resume the assignment.</Text>{Platform.OS === 'web' ? <iframe title="Swarm desktop session" src={control.url} style={{ width: '100%', height: 250, border: '1px solid #E6EAF2', borderRadius: 9, background: '#fff' }} /> : null}<TouchableOpacity onPress={() => Linking.openURL(control.url)} style={styles.openDesktop}><Text style={styles.openDesktopText}>Open desktop in browser ↗</Text></TouchableOpacity><TextInput accessibilityLabel="Resume note" value={resumeNote} onChangeText={setResumeNote} style={styles.resumeInput} placeholder="What did you finish?" placeholderTextColor={C.faint} /><TouchableOpacity disabled={resuming} onPress={resumeSwarm} style={[styles.resumeButton, resuming && styles.disabled]}>{resuming ? <ActivityIndicator color={C.white} /> : <Text style={styles.resumeButtonText}>I’m finished — resume swarm</Text>}</TouchableOpacity></View>}
-    <ScrollView style={styles.messagesScroll} contentContainerStyle={styles.messagesContent} keyboardShouldPersistTaps="handled">
-      {messages.length ? messages.map(message => <MessageRow key={message.id} message={message} />) : <View style={styles.chatEmpty}><View style={styles.chatEmptyIcon}><Text style={styles.chatEmptySparkle}>✦</Text></View><Text style={styles.chatEmptyTitle}>Start the assignment</Text><Text style={styles.chatEmptyCopy}>Describe what you want done. The request includes this assignment’s goal, bot roles, interaction plan, and account references.</Text></View>}
-    </ScrollView>
-    <View style={styles.composerWrap}><View style={styles.composer}><TextInput accessibilityLabel={`Message assignment ${assignment.title}`} value={draft} onChangeText={setDraft} placeholder="Message this assignment…" placeholderTextColor={C.faint} style={styles.composerInput} multiline maxLength={4000} onSubmitEditing={sendMessage} blurOnSubmit={false} /><TouchableOpacity accessibilityRole="button" accessibilityLabel="Send assignment message" disabled={!draft.trim() || sending} onPress={sendMessage} style={[styles.sendButton, (!draft.trim() || sending) && styles.sendButtonDisabled]}>{sending ? <ActivityIndicator size="small" color={C.white} /> : <Text style={styles.sendButtonText}>↑</Text>}</TouchableOpacity></View><Text style={styles.composerHint}>Your message goes to the assignment swarm.</Text></View>
+    <View style={styles.chatHeader}><View style={styles.chatHeaderIcon}><Text style={styles.chatHeaderIconText}>✦</Text></View><View style={styles.chatHeaderCopy}><Text style={styles.chatTitle}>Assignment run</Text><Text style={styles.chatSubtitle}>Plan, execute, and review the swarm’s work</Text></View></View>
+    <View style={styles.runStatus}><Text style={styles.fieldLabel}>STATUS</Text><Text style={styles.chatTitle}>{status.replaceAll('_', ' ')}</Text>{assignment.run_id && <Text style={styles.chatSubtitle}>Run {assignment.run_id}</Text>}</View>
+    {assignment.missing_accounts?.length > 0 && <View style={styles.chatNotice}><Text style={styles.chatNoticeIcon}>◈</Text><Text style={styles.chatNoticeText}>This assignment needs accounts: {assignment.missing_accounts.join(', ')}. Account linking is not available yet.</Text></View>}
+    {status === 'ready' && <TouchableOpacity onPress={onRun} disabled={running} style={[styles.primaryButton, running && styles.disabled]}>{running ? <ActivityIndicator color={C.white} /> : <Text style={styles.primaryButtonText}>Run assignment</Text>}</TouchableOpacity>}
+    {['planning', 'queued', 'running'].includes(status) && <View style={styles.loadingBox}><ActivityIndicator color={C.blue} /><Text style={styles.loadingText}>{status === 'planning' ? 'Generating the swarm plan…' : 'The swarm is working…'}</Text></View>}
+    {!!assignment.error && <View style={styles.errorBanner}><Text style={styles.errorText}>{assignment.error}</Text></View>}
+    {!!output && <ScrollView style={styles.resultScroll} contentContainerStyle={styles.resultContent}><Text style={styles.sectionTitle}>Latest result</Text><Text style={styles.resultText}>{output}</Text>{Array.isArray(result?.events) && result.events.map((event, i) => <Text key={`event-${i}`} style={styles.resultText}>{typeof event === 'string' ? event : JSON.stringify(event, null, 2)}</Text>)}{result?.node_outputs && <Text style={styles.resultText}>{JSON.stringify(result.node_outputs, null, 2)}</Text>}</ScrollView>}
+    {showResume && <View style={styles.controlCard}><Text style={styles.controlTitle}>{status === 'awaiting_user_input' ? 'The swarm needs an answer' : 'The swarm needs you to take control'}</Text><Text style={styles.controlCopy}>{interrupt.question || interrupt.prompt || interrupt.message || (status === 'awaiting_user_input' ? 'Enter the requested information to continue.' : 'Finish the requested step, then resume the assignment.')}</Text>{!!control && <>{Platform.OS === 'web' ? <iframe title="Swarm desktop session" src={control.url} style={{ width: '100%', height: 250, border: '1px solid #E6EAF2', borderRadius: 9, background: '#fff' }} /> : null}<TouchableOpacity onPress={() => Linking.openURL(control.url)} style={styles.openDesktop}><Text style={styles.openDesktopText}>Open desktop in browser ↗</Text></TouchableOpacity></>}<TextInput accessibilityLabel={status === 'awaiting_user_input' ? 'Answer for swarm' : 'Resume note'} value={resumeNote} onChangeText={setResumeNote} style={styles.resumeInput} placeholder={status === 'awaiting_user_input' ? 'Your answer' : 'What did you finish?'} placeholderTextColor={C.faint} /><TouchableOpacity disabled={resuming} onPress={resumeSwarm} style={[styles.resumeButton, resuming && styles.disabled]}>{resuming ? <ActivityIndicator color={C.white} /> : <Text style={styles.resumeButtonText}>Resume assignment</Text>}</TouchableOpacity></View>}
+    {!result && !showResume && !['planning', 'queued', 'running'].includes(status) && <View style={styles.chatEmpty}><Text style={styles.chatEmptyTitle}>{status === 'needs_accounts' ? 'Connect required accounts' : 'Ready when you are'}</Text><Text style={styles.chatEmptyCopy}>{status === 'needs_accounts' ? 'The API has not enabled account linking yet.' : 'When planning is ready, run the assignment to see results here.'}</Text></View>}
+    <Text style={styles.composerHint}>The current API runs the assignment’s saved description. Freeform chat requests are not available yet.</Text>
   </View>;
 }
 
 const styles = StyleSheet.create({
+  botNameInputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
+  runStatus: { padding: 14, borderBottomWidth: 1, borderBottomColor: '#F0F2F6' },
+  resultScroll: { flex: 1, minHeight: 120 },
+  resultContent: { padding: 14, gap: 10 },
+  resultText: { color: C.ink, fontSize: 11, lineHeight: 17, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
   workspace: { flex: 1, minHeight: 620, flexDirection: 'row', backgroundColor: C.white, borderWidth: 1, borderColor: C.border, borderRadius: 20, overflow: 'hidden', shadowColor: '#14213D', shadowOffset: { width: 0, height: 6 }, shadowOpacity: 0.04, shadowRadius: 20, elevation: 2 },
   workspaceMobile: { minHeight: 0 }, assignmentPane: { width: 290, backgroundColor: '#FBFCFE', borderRightWidth: 1, borderRightColor: C.border, padding: 16 }, assignmentPaneMobile: { width: '100%', borderRightWidth: 0 },
   assignmentPaneHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 6, paddingVertical: 7, marginBottom: 10 }, paneTitle: { color: C.ink, fontSize: 16, fontWeight: '800' }, paneSubtitle: { color: C.faint, fontSize: 12, marginTop: 3 },

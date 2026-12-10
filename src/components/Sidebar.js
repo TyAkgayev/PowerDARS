@@ -6,7 +6,6 @@ import { useAuth } from '../context/AuthContext';
 
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: '🏠' },
-  { id: 'dar',       label: 'DAR',       icon: '📋' },
   { id: 'accounts',  label: 'Accounts',  icon: '🏦' },
   { id: 'car',       label: 'Car',        icon: '🚗' },
   { id: 'time',      label: 'Time',     icon: '⏳' },
@@ -75,7 +74,7 @@ function useFavoriteQuotes(currentQuote, uid) {
 }
 
 export default function Sidebar({ currentScreen, onNavigate }) {
-  const { uid, logout } = useAuth();
+  const { uid } = useAuth();
   const quote = useDailyQuote();
   const { starred, toggleStar } = useFavoriteQuotes(quote, uid);
 
@@ -118,9 +117,6 @@ export default function Sidebar({ currentScreen, onNavigate }) {
               <Text style={[styles.star, starred && styles.starFilled]}>
                 {starred ? '★' : '☆'}
               </Text>
-            </TouchableOpacity>
-            <TouchableOpacity onPress={logout} hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}>
-              <Text style={styles.logoutIcon}>🚪</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -179,5 +175,4 @@ const styles = StyleSheet.create({
   starFilled: { color: '#F59E0B' },
   bottomSub: { fontSize: 12, color: '#6B7280', lineHeight: 17, fontStyle: 'italic' },
   bottomAuthor: { fontSize: 11, color: '#9CA3AF', marginTop: 6, fontWeight: '600' },
-  logoutIcon: { fontSize: 18 },
 });
