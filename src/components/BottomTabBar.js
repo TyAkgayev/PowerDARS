@@ -1,14 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, Platform, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet, Platform, ScrollView, Image } from 'react-native';
 
 const NAV = [
-  { id: 'dashboard', label: 'Dash',     icon: '🏠' },
-  { id: 'accounts',  label: 'Accounts', icon: '🏦' },
-  { id: 'car',       label: 'Car',      icon: '🚗' },
-  { id: 'time',      label: 'Time',     icon: '⏳' },
-  { id: 'work',      label: 'Work',     icon: '💼' },
+  { id: 'dashboard', label: 'Dash',     icon: '🏠', image: require('../../assets/navigation/dashboard.jpg') },
+  { id: 'accounts',  label: 'Accounts', icon: '🏦', image: require('../../assets/navigation/accounts.jpg') },
+  { id: 'car',       label: 'Car',      icon: '🚗', image: require('../../assets/navigation/car.jpg') },
+  { id: 'time',      label: 'Time',     icon: '⏳', image: require('../../assets/navigation/time.jpg') },
+  { id: 'work',      label: 'Work',     icon: '💼', image: require('../../assets/navigation/work.jpg') },
   { id: 'spending',  label: 'Spend',    icon: '💳' },
-  { id: 'agents',    label: 'Swarm',    icon: '🤖' },
+  { id: 'agents',    label: 'Swarm',    icon: '🤖', image: require('../../assets/navigation/agents.jpg') },
   { id: 'rn',        label: 'RN',       icon: '🏥' },
 ];
 
@@ -45,7 +45,7 @@ export default function BottomTabBar({ currentScreen, onNavigate }) {
             onPress={() => onNavigate(item.id)}
             activeOpacity={0.7}
           >
-            <Text style={[styles.icon, active && styles.iconActive]}>{item.icon}</Text>
+            {item.image ? <Image source={item.image} style={styles.tabImage} resizeMode="contain" /> : <Text style={[styles.icon, active && styles.iconActive]}>{item.icon}</Text>}
             <Text style={[styles.label, active && styles.labelActive]}>{item.label}</Text>
             {active && <View style={styles.activeDot} />}
           </TouchableOpacity>
@@ -79,6 +79,7 @@ const styles = StyleSheet.create({
     gap: 3,
   },
   icon: { fontSize: 22, color: '#9CA3AF' },
+  tabImage: { width: 27, height: 27, borderRadius: 6 },
   iconActive: { color: '#4361EE' },
   label: { fontSize: 11, color: '#9CA3AF', fontWeight: '500' },
   labelActive: { color: '#4361EE', fontWeight: '700' },

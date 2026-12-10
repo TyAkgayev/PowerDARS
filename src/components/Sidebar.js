@@ -6,12 +6,12 @@ import { useAuth } from '../context/AuthContext';
 
 const NAV = [
   { id: 'dashboard', label: 'Dashboard', icon: '🏠' },
-  { id: 'accounts',  label: 'Accounts',  icon: '🏦' },
-  { id: 'car',       label: 'Car',        icon: '🚗' },
-  { id: 'time',      label: 'Time',     icon: '⏳' },
-  { id: 'work',      label: 'Work',       icon: '💼' },
+  { id: 'accounts',  label: 'Accounts',  icon: '🏦', image: require('../../assets/navigation/accounts.jpg') },
+  { id: 'car',       label: 'Car',        icon: '🚗', image: require('../../assets/navigation/car.jpg') },
+  { id: 'time',      label: 'Time',     icon: '⏳', image: require('../../assets/navigation/time.jpg') },
+  { id: 'work',      label: 'Work',       icon: '💼', image: require('../../assets/navigation/work.jpg') },
   { id: 'spending',  label: 'Spending',   icon: '💳' },
-  { id: 'agents',    label: 'Swarm',     icon: '🤖' },
+  { id: 'agents',    label: 'Swarm',     icon: '🤖', image: require('../../assets/navigation/agents.jpg') },
   { id: 'rn',        label: 'RN License', icon: '🏥' },
 ];
 
@@ -100,7 +100,7 @@ export default function Sidebar({ currentScreen, onNavigate }) {
               onPress={() => onNavigate(item.id)}
               activeOpacity={0.7}
             >
-              <Text style={styles.navIcon}>{item.icon}</Text>
+              {item.image ? <Image source={item.image} style={styles.navImage} resizeMode="contain" /> : <Text style={styles.navIcon}>{item.icon}</Text>}
               <Text style={[styles.navLabel, active && styles.navLabelActive]}>
                 {item.label}
               </Text>
@@ -157,6 +157,7 @@ const styles = StyleSheet.create({
   },
   navItemActive: { backgroundColor: '#EEF2FF' },
   navIcon: { fontSize: 17, marginRight: 10 },
+  navImage: { width: 24, height: 24, borderRadius: 6, marginRight: 10 },
   navLabel: { fontSize: 15, fontWeight: '500', color: '#6B7280' },
   navLabelActive: { color: '#4361EE', fontWeight: '600' },
   bottomCard: {
