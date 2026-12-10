@@ -362,7 +362,7 @@ export default function RNScreen() {
       {/* Header */}
       <View style={[s.header, isMobile && s.headerMobile]}>
         <View>
-          <Text style={[s.title, isMobile && s.titleMobile]}>🏥 RN License</Text>
+          <Text style={[s.title, isMobile && s.titleMobile]}>RN License</Text>
           <Text style={s.sub}>Registered Nurse License Tracker</Text>
         </View>
         <TouchableOpacity style={s.editBtn} onPress={() => setEditVisible(true)}>
@@ -370,24 +370,6 @@ export default function RNScreen() {
         </TouchableOpacity>
       </View>
 
-      <View style={s.documentsSection}>
-        <View style={s.documentsHeading}>
-          <View><Text style={s.documentsTitle}>Work documents</Text><Text style={s.documentsSubtitle}>Upload and share your work credentials and records.</Text></View>
-        </View>
-        {!!documentError && <Text accessibilityRole="alert" style={s.documentError}>{documentError}</Text>}
-        <View style={s.documentGrid}>
-          {RN_DOCUMENT_TILES.map(tile => <RNDocumentTile
-            key={tile.id}
-            tile={tile}
-            files={filesByTile[tile.id] || []}
-            onOpen={() => { setSelectedTile(tile); setDocumentError(''); }}
-            onShare={() => shareTile(tile)}
-            sharing={sharingTile === tile.id}
-          />)}
-        </View>
-      </View>
-
-      {/* License Card */}
       <TouchableOpacity
         style={[s.card, isMobile && s.cardMobile]}
         onPress={() => setEditVisible(true)}
@@ -395,7 +377,6 @@ export default function RNScreen() {
       >
         {/* Left: license badge */}
         <View style={s.badge}>
-          <Text style={s.badgeIcon}>🏥</Text>
           <Text style={s.badgeTitle}>RN</Text>
           <Text style={s.badgeSub}>{rnProfile.state || '??'}</Text>
           {rnProfile.compact && (
@@ -416,6 +397,23 @@ export default function RNScreen() {
           </View>
         </View>
       </TouchableOpacity>
+
+      <View style={s.documentsSection}>
+        <View style={s.documentsHeading}>
+          <View><Text style={s.documentsTitle}>Work documents</Text><Text style={s.documentsSubtitle}>Upload and share your work credentials and records.</Text></View>
+        </View>
+        {!!documentError && <Text accessibilityRole="alert" style={s.documentError}>{documentError}</Text>}
+        <View style={s.documentGrid}>
+          {RN_DOCUMENT_TILES.map(tile => <RNDocumentTile
+            key={tile.id}
+            tile={tile}
+            files={filesByTile[tile.id] || []}
+            onOpen={() => { setSelectedTile(tile); setDocumentError(''); }}
+            onShare={() => shareTile(tile)}
+            sharing={sharingTile === tile.id}
+          />)}
+        </View>
+      </View>
 
       {/* CE Progress */}
       <View style={s.ceCard}>
@@ -485,8 +483,8 @@ const s = StyleSheet.create({
   documentsHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
   documentsTitle: { color: C.text, fontSize: 18, fontWeight: '800' },
   documentsSubtitle: { color: C.muted, fontSize: 12, marginTop: 4 },
-  documentGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  documentTile: { width: '31.8%', minWidth: 145, padding: 11, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.94)', borderWidth: 1, borderColor: '#E7ECF5', shadowColor: '#12203A', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 2 },
+  documentGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  documentTile: { width: '31.5%', minWidth: 0, padding: 9, borderRadius: 15, backgroundColor: 'rgba(255,255,255,0.94)', borderWidth: 1, borderColor: '#E7ECF5', shadowColor: '#12203A', shadowOffset: { width: 0, height: 3 }, shadowOpacity: 0.06, shadowRadius: 10, elevation: 2 },
   documentTileHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 7 },
   documentTileIcon: { fontSize: 20 },
   documentCount: { color: C.faint, fontSize: 10, fontWeight: '700' },
