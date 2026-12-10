@@ -83,6 +83,33 @@ function AnimatedBotAvatar({ avatarId = DEFAULT_BOT_AVATAR, size = 42 }) {
   </View>;
 }
 
+function formatApiErrorValue(value) {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) {
+    return value.map(item => {
+      if (typeof item === 'string') return item;
+      if (!item || typeof item !== 'object') return '';
+      if (typeof item.msg === 'string') {
+        const location = Array.isArray(item.loc) ? item.loc.filter(part => !['body', 'query', 'path'].includes(String(part))).join('.') : '';
+        return location ? `${location}: ${item.msg}` : item.msg;
+      }
+      return formatApiErrorValue(item);
+    }).filter(Boolean).join('\n');
+  }
+  if (!value || typeof value !== 'object') return '';
+  if (typeof value.provider === 'string' || typeof value.reason === 'string' || Array.isArray(value.scopes)) return formatMissingAccount(value);
+  const messages = [];
+  for (const key of ['message', 'error', 'detail']) {
+    if (typeof value[key] === 'string' && value[key].trim()) messages.push(value[key].trim());
+  }
+  if (typeof value.msg === 'string' && value.msg.trim()) messages.push(value.msg.trim());
+  if (Array.isArray(value.missing_accounts) && value.missing_accounts.length) {
+    messages.push(`Required accounts: ${value.missing_accounts.map(formatMissingAccount).join('; ')}`);
+  }
+  if (messages.length) return [...new Set(messages)].join('\n');
+  return '';
+}
+
 async function swarmApi(path, options = {}) {
   const token = await auth.currentUser?.getIdToken();
   if (!token) throw new Error('You must be signed in to use Swarm.');
@@ -92,7 +119,10 @@ async function swarmApi(path, options = {}) {
   });
   let data = {};
   try { data = await response.json(); } catch { /* Use the HTTP status below. */ }
-  if (!response.ok) throw new Error(data.detail || data.error || data.message || `Request failed (${response.status})`);
+  if (!response.ok) {
+    const detail = formatApiErrorValue(data.detail) || formatApiErrorValue(data.error) || formatApiErrorValue(data.message);
+    throw new Error(detail || `Request failed (${response.status})`);
+  }
   return data;
 }
 
@@ -578,7 +608,7 @@ export default function AgentWorkspace({ isMobile }) {
     if (!selected || replanning) return;
     setReplanning(true); setError('');
     try {
-      const response = await swarmApi(`/assignments/${encodeURIComponent(selected.id)}/replan`, { method: 'POST' });
+      const response = await swarmApi(`/assignments/${encodeURIComponent(selected.id)}/replan`, { method: 'POST', body: JSON.stringify({}) });
       const payload = { ...response, ...(response.assignment || {}) };
       const latest = normalizeAssignment({ ...selected, ...payload });
       setAssignments(current => current.map(item => item.id === selected.id
