@@ -109,6 +109,13 @@ function progressTime(value) {
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 }
 
+function staleActivityMinutes(value) {
+  if (!value) return null;
+  const updatedAt = new Date(value).getTime();
+  const elapsed = Date.now() - updatedAt;
+  return Number.isFinite(updatedAt) && elapsed >= 120000 ? Math.floor(elapsed / 60000) : null;
+}
+
 function formatAccountReview(value, indent = 0) {
   if (value == null) return '';
   if (Array.isArray(value)) return value.map(item => ' '.repeat(indent) + '• ' + formatAccountReview(item, indent + 2).trimStart()).join('\n');
@@ -577,6 +584,7 @@ function RunPanel({ assignment, onRun, running, onReplan, replanning, control, r
   const output = result ? (typeof result === 'string' ? result : result.summary || result.message || JSON.stringify(result, null, 2)) : '';
   const progress = assignment.progress;
   const recentEvents = Array.isArray(progress?.events) ? progress.events.slice(-5).reverse() : [];
+  const staleMinutes = status === 'running' ? staleActivityMinutes(progress?.updated_at) : null;
   return <View style={styles.chatPane}>
     <View style={styles.chatHeader}><View style={styles.chatHeaderIcon}><Text style={styles.chatHeaderIconText}>✦</Text></View><View style={styles.chatHeaderCopy}><Text style={styles.chatTitle}>Assignment run</Text><Text style={styles.chatSubtitle}>Plan, execute, and review the swarm’s work</Text></View></View>
     <View style={styles.runStatus}><Text style={styles.fieldLabel}>STATUS</Text><Text style={styles.chatTitle}>{status.replaceAll('_', ' ')}</Text>{assignment.run_id && <Text style={styles.chatSubtitle}>Run {assignment.run_id}</Text>}</View>
@@ -585,6 +593,7 @@ function RunPanel({ assignment, onRun, running, onReplan, replanning, control, r
       <View style={styles.progressStripHeader}><Text style={styles.progressStripTitle}>RUN PROGRESS</Text><View style={styles.progressStripStatus}><Text style={styles.progressStripStatusText}>{status.replaceAll('_', ' ')}</Text></View></View>
       <Text style={styles.progressStripMeta}>{progress.run_id ? 'Run ' + progress.run_id : 'Bot activity'}{progressTime(progress.updated_at) ? ' · Updated ' + progressTime(progress.updated_at) : ''}</Text>
     </View>}
+    {staleMinutes !== null && <View accessibilityRole="alert" style={styles.staleActivityNotice}><Text style={styles.staleActivityText}>No bot activity update for {staleMinutes}m; this run may be stuck.</Text></View>}
     {!!recentEvents.length && <View style={styles.progressEvents}>
       <Text style={styles.progressEventsTitle}>Recent activity</Text>
       {recentEvents.map((event, index) => <View key={'event-' + index} style={styles.progressEventRow}>
@@ -608,7 +617,7 @@ function RunPanel({ assignment, onRun, running, onReplan, replanning, control, r
 
 const styles = StyleSheet.create({
   botNameInputRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 8 },
-  runStatus: { padding: 14, borderBottomWidth: 1, borderBottomColor: '#F0F2F6' }, progressStrip: { margin: 10, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: '#DCE4FF', backgroundColor: '#FBFCFF' }, progressStripHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, progressStripTitle: { color: C.muted, fontSize: 9, fontWeight: '800', letterSpacing: 0.8 }, progressStripStatus: { paddingHorizontal: 7, paddingVertical: 4, borderRadius: 7, backgroundColor: C.bluePale }, progressStripStatusText: { color: C.blue, fontSize: 9, fontWeight: '700', textTransform: 'capitalize' }, progressStripMeta: { color: C.faint, fontSize: 9, marginTop: 5 }, progressEvents: { marginHorizontal: 10, marginBottom: 8, padding: 9, borderRadius: 9, backgroundColor: '#FBFCFE', borderWidth: 1, borderColor: C.border }, progressEventsTitle: { color: C.ink, fontSize: 10, fontWeight: '700', marginBottom: 5 }, progressEventRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, paddingVertical: 4, borderTopWidth: 1, borderTopColor: '#F0F2F6' }, progressEventBot: { maxWidth: 90, color: C.blue, fontSize: 9, fontWeight: '700' }, progressEventActivity: { flex: 1, color: C.muted, fontSize: 9, lineHeight: 13 }, progressEventTime: { color: C.faint, fontSize: 8 },
+  runStatus: { padding: 14, borderBottomWidth: 1, borderBottomColor: '#F0F2F6' }, progressStrip: { margin: 10, padding: 10, borderRadius: 10, borderWidth: 1, borderColor: '#DCE4FF', backgroundColor: '#FBFCFF' }, progressStripHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 }, progressStripTitle: { color: C.muted, fontSize: 9, fontWeight: '800', letterSpacing: 0.8 }, progressStripStatus: { paddingHorizontal: 7, paddingVertical: 4, borderRadius: 7, backgroundColor: C.bluePale }, progressStripStatusText: { color: C.blue, fontSize: 9, fontWeight: '700', textTransform: 'capitalize' }, progressStripMeta: { color: C.faint, fontSize: 9, marginTop: 5 }, staleActivityNotice: { marginHorizontal: 10, marginBottom: 8, padding: 9, borderRadius: 9, borderWidth: 1, borderColor: '#FDE68A', backgroundColor: C.amberPale }, staleActivityText: { color: C.amber, fontSize: 10, lineHeight: 14, fontWeight: '600' }, progressEvents: { marginHorizontal: 10, marginBottom: 8, padding: 9, borderRadius: 9, backgroundColor: '#FBFCFE', borderWidth: 1, borderColor: C.border }, progressEventsTitle: { color: C.ink, fontSize: 10, fontWeight: '700', marginBottom: 5 }, progressEventRow: { flexDirection: 'row', alignItems: 'flex-start', gap: 6, paddingVertical: 4, borderTopWidth: 1, borderTopColor: '#F0F2F6' }, progressEventBot: { maxWidth: 90, color: C.blue, fontSize: 9, fontWeight: '700' }, progressEventActivity: { flex: 1, color: C.muted, fontSize: 9, lineHeight: 13 }, progressEventTime: { color: C.faint, fontSize: 8 },
   resultScroll: { flex: 1, minHeight: 120 },
   resultContent: { padding: 14, gap: 10 },
   resultText: { color: C.ink, fontSize: 11, lineHeight: 17, fontFamily: Platform.OS === 'ios' ? 'Menlo' : 'monospace' },
