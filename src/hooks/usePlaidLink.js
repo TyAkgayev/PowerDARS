@@ -100,8 +100,11 @@ export function usePlaidLink() {
 
   const syncBalances = useCallback(async () => {
     const res = await authedFetch(FUNCTION_URLS.syncBalances, { method: 'POST' });
-    if (!res.ok) throw new Error('Sync failed');
-    return res.json();
+    const payload = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(payload.error || payload.detail || `Balance refresh failed (${res.status}).`);
+    }
+    return payload;
   }, []);
 
   return { openLink, completeOAuthReturn, isOAuthReturn, syncBalances };
