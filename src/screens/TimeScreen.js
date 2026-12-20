@@ -78,8 +78,16 @@ function parseDeadlineInput(value) {
   return isValidDeadline(isoDate) ? isoDate : null;
 }
 
-function formatDeadlineInput(value) {
-  const digits = value.replace(/\D/g, '').slice(0, 8);
+function formatDeadlineInput(value, previousValue) {
+  const onlyDigits = /^\d+$/.test(value);
+  const appendingDigit =
+    /^\d{2}-\d{1,2}(?:-\d{1,4})?$/.test(previousValue) &&
+    value.startsWith(previousValue) &&
+    /^\d$/.test(value.slice(previousValue.length));
+  // Preserve pasted separators: a short month or day carries a real boundary.
+  if (!onlyDigits && !appendingDigit) return value;
+
+  const digits = value.replace(/\D/g, '');
   if (digits.length <= 2) return digits;
   if (digits.length <= 4) return `${digits.slice(0, 2)}-${digits.slice(2)}`;
   return `${digits.slice(0, 2)}-${digits.slice(2, 4)}-${digits.slice(4)}`;
@@ -87,7 +95,7 @@ function formatDeadlineInput(value) {
 
 function normalizeDeadlineInput(value) {
   const parsed = parseDeadlineInput(value);
-  if (!parsed) return formatDeadlineInput(value);
+  if (!parsed) return value;
   const [year, month, day] = parsed.split('-');
   return `${month}-${day}-${year}`;
 }
@@ -328,7 +336,7 @@ export default function TimeScreen() {
                   accessibilityLabel="Alert deadline"
                   style={styles.input}
                   value={customDeadline}
-                  onChangeText={value => setCustomDeadline(formatDeadlineInput(value))}
+                  onChangeText={value => setCustomDeadline(previous => formatDeadlineInput(value, previous))}
                   onBlur={() => setCustomDeadline(value => normalizeDeadlineInput(value))}
                   placeholder="MM-DD-YYYY"
                   placeholderTextColor="#9CA3AF"
