@@ -156,9 +156,18 @@ exports.syncBalances = onRequest(
         const liveBalances = {};
         const needsReconnect = [];
         const needsSelection = [];
+        const mappingCounts = new Map();
+        for (const itemDoc of itemsSnap.docs) {
+          const mappedId = itemDoc.data().plaidAccountId;
+          if (mappedId) mappingCounts.set(mappedId, (mappingCounts.get(mappedId) || 0) + 1);
+        }
 
         for (const itemDoc of itemsSnap.docs) {
           const { access_token, accountId, plaidAccountId } = itemDoc.data();
+          if (plaidAccountId && mappingCounts.get(plaidAccountId) > 1) {
+            needsSelection.push(accountId);
+            continue;
+          }
           let balRes;
           try {
             balRes = await plaid.accountsBalanceGet({ access_token });
