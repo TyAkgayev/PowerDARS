@@ -37,15 +37,27 @@ exports.createLinkToken = onRequest(
       try {
         const uid = await requireUser(req);
         const plaid = getPlaidClient(PLAID_CLIENT_ID.value(), PLAID_SECRET.value());
-        const { redirect_uri } = req.body || {};
-        const response = await plaid.linkTokenCreate({
+        const { redirect_uri, accountId, updateMode } = req.body || {};
+        const linkRequest = {
           user: { client_user_id: uid },
           client_name: 'PowerSync',
-          products: ['auth'],
           country_codes: ['US'],
           language: 'en',
           ...(redirect_uri ? { redirect_uri } : {}),
-        });
+        };
+        if (updateMode) {
+          if (!accountId) return res.status(400).json({ error: 'accountId required for bank reconnection' });
+          const itemSnap = await db.collection('users').doc(uid).collection('plaidItems').doc(accountId).get();
+          if (!itemSnap.exists || !itemSnap.data()?.access_token) {
+            return res.status(404).json({ error: 'Linked bank connection not found' });
+          }
+          // Update mode reuses the server-side access token and lets Plaid
+          // collect any refreshed credentials without exposing that token.
+          linkRequest.access_token = itemSnap.data().access_token;
+        } else {
+          linkRequest.products = ['auth'];
+        }
+        const response = await plaid.linkTokenCreate(linkRequest);
         res.json({ link_token: response.data.link_token });
       } catch (err) {
         if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
@@ -117,11 +129,22 @@ exports.syncBalances = onRequest(
         if (itemsSnap.empty) return res.json({ synced: 0 });
 
         const liveBalances = {};
+        const needsReconnect = [];
 
         for (const itemDoc of itemsSnap.docs) {
           const { access_token, accountId, plaidAccountId } = itemDoc.data();
-
-          const balRes = await plaid.accountsBalanceGet({ access_token });
+          let balRes;
+          try {
+            balRes = await plaid.accountsBalanceGet({ access_token });
+          } catch (err) {
+            const plaidErr = err.response?.data;
+            if (plaidErr?.error_code === 'ITEM_LOGIN_REQUIRED') {
+              needsReconnect.push(itemDoc.id);
+              console.warn('Plaid reconnection required for a linked item.');
+              continue;
+            }
+            throw err;
+          }
           const accounts = balRes.data.accounts;
           if (!accounts.length) continue;
 
@@ -132,15 +155,16 @@ exports.syncBalances = onRequest(
 
           const balance = plaidAcc.balances.available ?? plaidAcc.balances.current ?? 0;
           liveBalances[accountId] = balance;
-          console.log(`Synced ${accountId}: ${plaidAcc.name} (${plaidAcc.subtype}) = ${balance}`);
+          console.log('Synced a linked bank balance from Plaid.');
         }
 
         await userRef.collection('settings').doc('plaidBalances').set({
           balances: liveBalances,
+          needsReconnect,
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
 
-        res.json({ synced: Object.keys(liveBalances).length });
+        res.json({ synced: Object.keys(liveBalances).length, needs_reconnect: needsReconnect });
       } catch (err) {
         if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
         console.error('syncBalances error:', err.response?.data || err.message);
