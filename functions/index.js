@@ -129,6 +129,15 @@ exports.syncBalances = onRequest(
         if (listAccountsFor) {
           const itemSnap = await userRef.collection('plaidItems').doc(listAccountsFor).get();
           if (!itemSnap.exists || !itemSnap.data()?.access_token) return res.status(404).json({ error: 'Linked bank connection not found' });
+          const linkedItemsSnap = await userRef.collection('plaidItems').get();
+          const accountsByMapping = new Map();
+          for (const linkedItem of linkedItemsSnap.docs) {
+            const itemData = linkedItem.data();
+            if (!itemData.plaidAccountId) continue;
+            const mappedTo = accountsByMapping.get(itemData.plaidAccountId) || [];
+            mappedTo.push(itemData.accountId || linkedItem.id);
+            accountsByMapping.set(itemData.plaidAccountId, mappedTo);
+          }
           // Listing account names and masks should use the non-real-time
           // endpoint; balance/get can trigger institution traffic and rate limits.
           const accountResponse = await plaid.accountsGet({ access_token: itemSnap.data().access_token });
@@ -138,6 +147,7 @@ exports.syncBalances = onRequest(
             mask: account.mask,
             type: account.type,
             subtype: account.subtype,
+            mappedToAccountIds: accountsByMapping.get(account.account_id) || [],
           })) });
         }
 
@@ -208,6 +218,9 @@ exports.syncBalances = onRequest(
 
         await userRef.collection('settings').doc('plaidBalances').set({
           balances: liveBalances,
+          accountMappings: Object.fromEntries(itemsSnap.docs
+            .map(itemDoc => [itemDoc.data().accountId || itemDoc.id, itemDoc.data().plaidAccountId])
+            .filter(([, plaidAccountId]) => !!plaidAccountId)),
           needsReconnect,
           needsSelection,
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),

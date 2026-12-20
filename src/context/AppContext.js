@@ -66,6 +66,8 @@ export function AppProvider({ children }) {
   const [billPayments, setBillPayments] = useState({});
   const [plaidLinkedIds, setPlaidLinkedIds] = useState(new Set());
   const [plaidBalances, setPlaidBalances] = useState({});
+  const [plaidAccountMappings, setPlaidAccountMappings] = useState({});
+  const [plaidNeedsSelection, setPlaidNeedsSelection] = useState(new Set());
   const [creditSchedule, setCreditSchedule] = useState({});
   const [categories, setCategories] = useState([]);
   const [accountReports, setAccountReports] = useState({});
@@ -283,7 +285,16 @@ export function AppProvider({ children }) {
   useEffect(() => {
     if (!uid) return;
     const unsub = onSnapshot(uDoc('settings', 'plaidBalances'), (snap) => {
-      if (snap.exists()) setPlaidBalances(snap.data().balances || {});
+      if (snap.exists()) {
+        const data = snap.data();
+        setPlaidBalances(data.balances || {});
+        setPlaidAccountMappings(data.accountMappings || {});
+        setPlaidNeedsSelection(new Set(data.needsSelection || []));
+      } else {
+        setPlaidBalances({});
+        setPlaidAccountMappings({});
+        setPlaidNeedsSelection(new Set());
+      }
     });
     return unsub;
   }, [uid]);
@@ -455,7 +466,7 @@ export function AppProvider({ children }) {
       projectedExpenses, saveProjectedExpenses,
       deferredItems, saveDeferredItems,
       billPayments, saveBillPayments,
-      plaidLinkedIds, plaidBalances,
+      plaidLinkedIds, plaidBalances, plaidAccountMappings, plaidNeedsSelection,
       creditSchedule, saveCreditSchedule,
       currentScreen, setCurrentScreen,
       userName, saveUserName, savePhoneNumber,
