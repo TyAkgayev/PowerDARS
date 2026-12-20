@@ -1836,7 +1836,10 @@ export default function DashboardScreen() {
       setBankSyncFailed(false);
       const reconnectCount = Array.isArray(result.needs_reconnect) ? result.needs_reconnect.length : 0;
       const selectionCount = Array.isArray(result.needs_selection) ? result.needs_selection.length : 0;
-      setBankSyncMessage(selectionCount > 0
+      const rateLimitedCount = Array.isArray(result.rate_limited) ? result.rate_limited.length : 0;
+      setBankSyncMessage(rateLimitedCount > 0
+        ? `Plaid is temporarily limiting live balance requests for ${rateLimitedCount} account${rateLimitedCount === 1 ? '' : 's'}. Wait a moment, then refresh.`
+        : selectionCount > 0
         ? `${result.synced} balance${result.synced === 1 ? '' : 's'} updated. Choose the correct linked account for ${selectionCount} account${selectionCount === 1 ? '' : 's'} below.`
         : reconnectCount > 0
         ? `${result.synced} balance${result.synced === 1 ? '' : 's'} updated. Reconnect ${reconnectCount} bank connection${reconnectCount === 1 ? '' : 's'} below.`
@@ -1879,13 +1882,17 @@ export default function DashboardScreen() {
     const accountId = plaidPicker.accountId;
     setPlaidPicker({ accountId, accounts: [], loading: true, error: '' });
     try {
-      await syncBalances({ accountId, plaidAccountId });
+      const result = await syncBalances({ accountId, plaidAccountId });
       setPlaidPicker({ accountId: null, accounts: [], loading: false, error: '' });
-      await refreshBankBalances();
+      setBankSyncFailed(false);
+      const rateLimitedCount = Array.isArray(result.rate_limited) ? result.rate_limited.length : 0;
+      setBankSyncMessage(rateLimitedCount > 0
+        ? `Account selection saved. Plaid is temporarily limiting live balance requests for ${rateLimitedCount} account${rateLimitedCount === 1 ? '' : 's'}. Wait a moment, then refresh.`
+        : `Account selection saved. Updated ${result.synced || 0} linked account${result.synced === 1 ? '' : 's'}.`);
     } catch (error) {
       setPlaidPicker(current => ({ ...current, loading: false, error: error.message || 'Could not save this account selection.' }));
     }
-  }, [plaidPicker.accountId, syncBalances, refreshBankBalances]);
+  }, [plaidPicker.accountId, syncBalances]);
 
   // Refresh Plaid balances on dashboard entry; the visible button lets the
   // user request another sync whenever a displayed balance looks out of date.

@@ -129,7 +129,9 @@ exports.syncBalances = onRequest(
         if (listAccountsFor) {
           const itemSnap = await userRef.collection('plaidItems').doc(listAccountsFor).get();
           if (!itemSnap.exists || !itemSnap.data()?.access_token) return res.status(404).json({ error: 'Linked bank connection not found' });
-          const accountResponse = await plaid.accountsBalanceGet({ access_token: itemSnap.data().access_token });
+          // Listing account names and masks should use the non-real-time
+          // endpoint; balance/get can trigger institution traffic and rate limits.
+          const accountResponse = await plaid.accountsGet({ access_token: itemSnap.data().access_token });
           return res.json({ accounts: accountResponse.data.accounts.map(account => ({
             id: account.account_id,
             name: account.name,
@@ -144,7 +146,7 @@ exports.syncBalances = onRequest(
           const itemRef = userRef.collection('plaidItems').doc(selectedAccountId);
           const itemSnap = await itemRef.get();
           if (!itemSnap.exists || !itemSnap.data()?.access_token) return res.status(404).json({ error: 'Linked bank connection not found' });
-          const accountResponse = await plaid.accountsBalanceGet({ access_token: itemSnap.data().access_token });
+          const accountResponse = await plaid.accountsGet({ access_token: itemSnap.data().access_token });
           const belongsToItem = accountResponse.data.accounts.some(account => account.account_id === selectedPlaidAccountId);
           if (!belongsToItem) return res.status(400).json({ error: 'Selected bank account does not belong to this Plaid connection' });
           await itemRef.update({ plaidAccountId: selectedPlaidAccountId });
@@ -156,6 +158,7 @@ exports.syncBalances = onRequest(
         const liveBalances = {};
         const needsReconnect = [];
         const needsSelection = [];
+        const rateLimited = [];
         const mappingCounts = new Map();
         for (const itemDoc of itemsSnap.docs) {
           const mappedId = itemDoc.data().plaidAccountId;
@@ -176,6 +179,11 @@ exports.syncBalances = onRequest(
             if (plaidErr?.error_code === 'ITEM_LOGIN_REQUIRED') {
               needsReconnect.push(itemDoc.id);
               console.warn('Plaid reconnection required for a linked item.');
+              continue;
+            }
+            if (plaidErr?.error_code === 'RATE_LIMIT_EXCEEDED') {
+              rateLimited.push(accountId);
+              console.warn('Plaid balance refresh was rate limited for a linked item.');
               continue;
             }
             throw err;
@@ -205,7 +213,7 @@ exports.syncBalances = onRequest(
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
 
-        res.json({ synced: Object.keys(liveBalances).length, needs_reconnect: needsReconnect, needs_selection: needsSelection });
+        res.json({ synced: Object.keys(liveBalances).length, needs_reconnect: needsReconnect, needs_selection: needsSelection, rate_limited: rateLimited });
       } catch (err) {
         if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
         const plaidErr = err.response?.data;
