@@ -1003,7 +1003,7 @@ function LiveDot() {
   );
 }
 
-function AccountRow({ acc, darsHistory, color, isMobile, onPress, onRelinkAccount, isLive, plaidBalance }) {
+function AccountRow({ acc, darsHistory, color, isMobile, onPress, onRelinkAccount, onChoosePlaidAccount, isLive, plaidBalance }) {
   const pf = acc.fields?.find(f => f.type === 'currency') || acc.fields?.[0];
   const hasLiveBalance = isLive && plaidBalance !== null && plaidBalance !== undefined && plaidBalance !== '' && Number.isFinite(Number(plaidBalance));
   const rawVal = isLive
@@ -1031,6 +1031,11 @@ function AccountRow({ acc, darsHistory, color, isMobile, onPress, onRelinkAccoun
           {val !== null ? fmtCurrency(val) : '—'}
         </Text>
         <Text style={pnl.balanceLabel}>{pf ? pf.label : 'Balance'}{hasLiveBalance ? ' · Plaid' : ''}</Text>
+        {isLive && onChoosePlaidAccount && (
+          <TouchableOpacity onPress={() => onChoosePlaidAccount(acc.id)} accessibilityRole="button">
+            <Text style={pnl.reconnectTxt}>{hasLiveBalance ? 'Choose linked account' : 'Select linked account'}</Text>
+          </TouchableOpacity>
+        )}
         {isLive && !hasLiveBalance && onRelinkAccount && (
           <TouchableOpacity onPress={() => onRelinkAccount(acc.id)} accessibilityRole="button">
             <Text style={pnl.reconnectTxt}>Reconnect bank</Text>
@@ -1043,7 +1048,7 @@ function AccountRow({ acc, darsHistory, color, isMobile, onPress, onRelinkAccoun
 }
 
 // ─── BanksPanel ───────────────────────────────────────────────────────────────
-function BanksPanel({ accounts, darsHistory, isMobile, onEditAccount, plaidLinkedIds, plaidBalances, onSyncBalances, onRelinkAccount, syncingBalances, syncMessage, syncError }) {
+function BanksPanel({ accounts, darsHistory, isMobile, onEditAccount, plaidLinkedIds, plaidBalances, onSyncBalances, onRelinkAccount, onChoosePlaidAccount, syncingBalances, syncMessage, syncError }) {
   const ACCT_COLORS = ['#3B82F6','#A855F7','#F59E0B','#22C55E','#EF4444','#06B6D4'];
   const bankAccounts = accounts.filter(a => BANK_TYPES.includes(a.type));
 
@@ -1088,6 +1093,7 @@ function BanksPanel({ accounts, darsHistory, isMobile, onEditAccount, plaidLinke
           isMobile={isMobile}
           onPress={plaidLinkedIds?.has(acc.id) ? undefined : onEditAccount}
           onRelinkAccount={onRelinkAccount}
+          onChoosePlaidAccount={onChoosePlaidAccount}
           isLive={plaidLinkedIds?.has(acc.id)}
           plaidBalance={plaidBalances?.[acc.id]}
         />
@@ -1155,6 +1161,31 @@ function BankBalanceModal({ account, darsHistory, onClose, onSave }) {
             <TouchableOpacity style={[mds.saveBtn, saving && { opacity: 0.6 }]} onPress={handleSave} disabled={saving}>
               <Text style={mds.saveTxt}>{saving ? 'Saving…' : 'Save'}</Text>
             </TouchableOpacity>
+          </View>
+        </View>
+      </View>
+    </Modal>
+  );
+}
+
+function PlaidAccountPicker({ visible, accountName, accounts, loading, error, onSelect, onClose }) {
+  return (
+    <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
+      <View style={mds.overlay}>
+        <TouchableOpacity style={StyleSheet.absoluteFillObject} activeOpacity={1} onPress={onClose} />
+        <View style={[mds.box, { width: 360, maxWidth: '92%' }]}>
+          <Text style={mds.title}>Choose bank account</Text>
+          <Text style={[mds.label, { marginBottom: 12 }]}>Select the Plaid account for {accountName || 'this account'}.</Text>
+          {loading ? <Text style={mds.label}>Loading accounts…</Text> : null}
+          {!!error && <Text style={[mds.label, { color: C.bills }]}>{error}</Text>}
+          {!loading && accounts.map(account => (
+            <TouchableOpacity key={account.id} style={mds.pickerRow} onPress={() => onSelect(account.id)}>
+              <Text style={mds.pickerName}>{account.name || 'Bank account'}</Text>
+              <Text style={mds.label}>{[account.type, account.subtype, account.mask ? `••${account.mask}` : null].filter(Boolean).join(' · ')}</Text>
+            </TouchableOpacity>
+          ))}
+          <View style={mds.btnRow}>
+            <TouchableOpacity style={mds.cancelBtn} onPress={onClose}><Text style={mds.cancelTxt}>Close</Text></TouchableOpacity>
           </View>
         </View>
       </View>
@@ -1786,6 +1817,7 @@ function AddBillModal({ visible, onClose, onSave, isMobile }) {
 export default function DashboardScreen() {
   const { accounts, categories, accountReports, bills, tasks, timeSensitiveAlerts, courtTickets, darsHistory, addTask, toggleTask, deleteTask, userName, projectedIncome, saveProjectedIncome, projectedExpenses, saveProjectedExpenses, deferredItems, saveDeferredItems, billPayments, saveBillPayments, creditSchedule, saveCreditSchedule, updateBankBalance, plaidLinkedIds, plaidBalances } = useApp();
   const { syncBalances, openLink } = usePlaidLink();
+  const [plaidPicker, setPlaidPicker] = useState({ accountId: null, accounts: [], loading: false, error: '' });
   const [syncingBalances, setSyncingBalances] = useState(false);
   const [bankSyncMessage, setBankSyncMessage] = useState('');
   const [bankSyncFailed, setBankSyncFailed] = useState(false);
@@ -1803,7 +1835,10 @@ export default function DashboardScreen() {
       const result = await syncBalances();
       setBankSyncFailed(false);
       const reconnectCount = Array.isArray(result.needs_reconnect) ? result.needs_reconnect.length : 0;
-      setBankSyncMessage(reconnectCount > 0
+      const selectionCount = Array.isArray(result.needs_selection) ? result.needs_selection.length : 0;
+      setBankSyncMessage(selectionCount > 0
+        ? `${result.synced} balance${result.synced === 1 ? '' : 's'} updated. Choose the correct linked account for ${selectionCount} account${selectionCount === 1 ? '' : 's'} below.`
+        : reconnectCount > 0
         ? `${result.synced} balance${result.synced === 1 ? '' : 's'} updated. Reconnect ${reconnectCount} bank connection${reconnectCount === 1 ? '' : 's'} below.`
         : result.synced > 0
           ? `Updated ${result.synced} linked account${result.synced === 1 ? '' : 's'}.`
@@ -1824,6 +1859,33 @@ export default function DashboardScreen() {
       await refreshBankBalances();
     }, { updateMode: true });
   }, [openLink, refreshBankBalances]);
+
+  const choosePlaidAccount = useCallback(async (accountId) => {
+    setPlaidPicker({ accountId, accounts: [], loading: true, error: '' });
+    try {
+      const response = await syncBalances({ listAccountsFor: accountId });
+      setPlaidPicker({ accountId, accounts: response.accounts || [], loading: false, error: '' });
+    } catch (error) {
+      if (error.code === 'ITEM_LOGIN_REQUIRED') {
+        setPlaidPicker({ accountId, accounts: [], loading: false, error: 'Reconnect this bank before choosing an account.' });
+        reconnectBankAccount(accountId);
+        return;
+      }
+      setPlaidPicker({ accountId, accounts: [], loading: false, error: error.message || 'Could not load bank accounts.' });
+    }
+  }, [syncBalances, reconnectBankAccount]);
+
+  const selectPlaidAccount = useCallback(async (plaidAccountId) => {
+    const accountId = plaidPicker.accountId;
+    setPlaidPicker({ accountId, accounts: [], loading: true, error: '' });
+    try {
+      await syncBalances({ accountId, plaidAccountId });
+      setPlaidPicker({ accountId: null, accounts: [], loading: false, error: '' });
+      await refreshBankBalances();
+    } catch (error) {
+      setPlaidPicker(current => ({ ...current, loading: false, error: error.message || 'Could not save this account selection.' }));
+    }
+  }, [plaidPicker.accountId, syncBalances, refreshBankBalances]);
 
   // Refresh Plaid balances on dashboard entry; the visible button lets the
   // user request another sync whenever a displayed balance looks out of date.
@@ -1983,7 +2045,7 @@ export default function DashboardScreen() {
         <View style={s.colStack}>
           <CalendarView bills={calendarBills} timeSensitiveAlerts={timeSensitiveAlerts} courtTickets={courtTickets} accounts={accounts} darsHistory={darsHistory} isMobile={true} projectedIncome={projectedIncome} saveProjectedIncome={saveProjectedIncome} projectedExpenses={projectedExpenses} saveProjectedExpenses={saveProjectedExpenses} deferredItems={deferredItems} saveDeferredItems={saveDeferredItems} cellsRef={cellsRef} billDragOverStr={billDragOverStr} yr={viewYr} mo={viewMo} setYr={setViewYr} setMo={setViewMo} />
           <MonthlyBillsTracker bills={bills} scheduledCreditBills={scheduledCreditBills} billPayments={billPayments || {}} onTogglePaid={handleToggleBillPaid} unscheduledCreditBills={unscheduledCreditBills} onScheduleCreditBill={handleScheduleCreditBill} cellsRef={cellsRef} onHoverChange={setBillDragOverStr} isMobile={isMobile} yr={viewYr} mo={viewMo} />
-          <BanksPanel accounts={accounts} darsHistory={darsHistory} isMobile={true} onEditAccount={setEditingBankAccount} plaidLinkedIds={plaidLinkedIds} plaidBalances={plaidBalances} onSyncBalances={() => refreshBankBalances()} onRelinkAccount={reconnectBankAccount} syncingBalances={syncingBalances} syncMessage={bankSyncMessage} syncError={bankSyncFailed} />
+          <BanksPanel accounts={accounts} darsHistory={darsHistory} isMobile={true} onEditAccount={setEditingBankAccount} plaidLinkedIds={plaidLinkedIds} plaidBalances={plaidBalances} onSyncBalances={() => refreshBankBalances()} onRelinkAccount={reconnectBankAccount} onChoosePlaidAccount={choosePlaidAccount} syncingBalances={syncingBalances} syncMessage={bankSyncMessage} syncError={bankSyncFailed} />
           <DeferredPanel deferredItems={deferredItems} onPay={(item) => { setPayDeferModal(item); setPayDeferDate(''); }} />
           <TaskTracker tasks={tasks} onToggle={toggleTask} onAdd={addTask} onDelete={deleteTask} />
           <AccountSection title="Car" types={['car_lease','car_insurance']} accounts={accounts} darsHistory={darsHistory} isMobile={true} footerLabel="Total Car" footerColor={C.bills} plaidLinkedIds={plaidLinkedIds} plaidBalances={plaidBalances} />
@@ -1999,7 +2061,7 @@ export default function DashboardScreen() {
           <CalendarView bills={calendarBills} timeSensitiveAlerts={timeSensitiveAlerts} courtTickets={courtTickets} accounts={accounts} darsHistory={darsHistory} isMobile={false} projectedIncome={projectedIncome} saveProjectedIncome={saveProjectedIncome} projectedExpenses={projectedExpenses} saveProjectedExpenses={saveProjectedExpenses} deferredItems={deferredItems} saveDeferredItems={saveDeferredItems} cellsRef={cellsRef} billDragOverStr={billDragOverStr} yr={viewYr} mo={viewMo} setYr={setViewYr} setMo={setViewMo} />
           <TaskTracker tasks={tasks} onToggle={toggleTask} onAdd={addTask} onDelete={deleteTask} />
           <MonthlyBillsTracker bills={bills} scheduledCreditBills={scheduledCreditBills} billPayments={billPayments || {}} onTogglePaid={handleToggleBillPaid} unscheduledCreditBills={unscheduledCreditBills} onScheduleCreditBill={handleScheduleCreditBill} cellsRef={cellsRef} onHoverChange={setBillDragOverStr} isMobile={isMobile} yr={viewYr} mo={viewMo} />
-          <BanksPanel accounts={accounts} darsHistory={darsHistory} isMobile={false} onEditAccount={setEditingBankAccount} plaidLinkedIds={plaidLinkedIds} plaidBalances={plaidBalances} onSyncBalances={() => refreshBankBalances()} onRelinkAccount={reconnectBankAccount} syncingBalances={syncingBalances} syncMessage={bankSyncMessage} syncError={bankSyncFailed} />
+          <BanksPanel accounts={accounts} darsHistory={darsHistory} isMobile={false} onEditAccount={setEditingBankAccount} plaidLinkedIds={plaidLinkedIds} plaidBalances={plaidBalances} onSyncBalances={() => refreshBankBalances()} onRelinkAccount={reconnectBankAccount} onChoosePlaidAccount={choosePlaidAccount} syncingBalances={syncingBalances} syncMessage={bankSyncMessage} syncError={bankSyncFailed} />
           <DeferredPanel deferredItems={deferredItems} onPay={(item) => { setPayDeferModal(item); setPayDeferDate(''); }} />
           <AccountSection title="Car" types={['car_lease','car_insurance']} accounts={accounts} darsHistory={darsHistory} isMobile={false} footerLabel="Total Car" footerColor={C.bills} plaidLinkedIds={plaidLinkedIds} plaidBalances={plaidBalances} />
           <AccountSection title="Phone" types={['phone']} accounts={accounts} darsHistory={darsHistory} isMobile={false} footerLabel="Total Phone" footerColor={C.bills} plaidLinkedIds={plaidLinkedIds} plaidBalances={plaidBalances} />
@@ -2017,7 +2079,7 @@ export default function DashboardScreen() {
           </View>
           <View style={s.right}>
             <MonthlyBillsTracker bills={bills} scheduledCreditBills={scheduledCreditBills} billPayments={billPayments || {}} onTogglePaid={handleToggleBillPaid} unscheduledCreditBills={unscheduledCreditBills} onScheduleCreditBill={handleScheduleCreditBill} cellsRef={cellsRef} onHoverChange={setBillDragOverStr} isMobile={isMobile} yr={viewYr} mo={viewMo} />
-            <BanksPanel accounts={accounts} darsHistory={darsHistory} isMobile={false} onEditAccount={setEditingBankAccount} plaidLinkedIds={plaidLinkedIds} plaidBalances={plaidBalances} onSyncBalances={() => refreshBankBalances()} onRelinkAccount={reconnectBankAccount} syncingBalances={syncingBalances} syncMessage={bankSyncMessage} syncError={bankSyncFailed} />
+            <BanksPanel accounts={accounts} darsHistory={darsHistory} isMobile={false} onEditAccount={setEditingBankAccount} plaidLinkedIds={plaidLinkedIds} plaidBalances={plaidBalances} onSyncBalances={() => refreshBankBalances()} onRelinkAccount={reconnectBankAccount} onChoosePlaidAccount={choosePlaidAccount} syncingBalances={syncingBalances} syncMessage={bankSyncMessage} syncError={bankSyncFailed} />
             <DeferredPanel deferredItems={deferredItems} onPay={(item) => { setPayDeferModal(item); setPayDeferDate(''); }} />
             <AccountSection title="Car" types={['car_lease','car_insurance']} accounts={accounts} darsHistory={darsHistory} isMobile={false} footerLabel="Total Car" footerColor={C.bills} plaidLinkedIds={plaidLinkedIds} plaidBalances={plaidBalances} />
             <AccountSection title="Phone" types={['phone']} accounts={accounts} darsHistory={darsHistory} isMobile={false} footerLabel="Total Phone" footerColor={C.bills} plaidLinkedIds={plaidLinkedIds} plaidBalances={plaidBalances} />
@@ -2057,6 +2119,15 @@ export default function DashboardScreen() {
         darsHistory={darsHistory}
         onClose={() => setEditingBankAccount(null)}
         onSave={handleSaveBankBalance}
+      />
+      <PlaidAccountPicker
+        visible={!!plaidPicker.accountId}
+        accountName={accounts.find(account => account.id === plaidPicker.accountId)?.name}
+        accounts={plaidPicker.accounts}
+        loading={plaidPicker.loading}
+        error={plaidPicker.error}
+        onSelect={selectPlaidAccount}
+        onClose={() => setPlaidPicker({ accountId: null, accounts: [], loading: false, error: '' })}
       />
 
     </ScrollView>
@@ -2279,6 +2350,8 @@ const mds = StyleSheet.create({
   cancelTxt: { fontSize: 15, color: C.muted, fontWeight: '500' },
   saveBtn: { flex: 1, backgroundColor: C.primary, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
   saveTxt: { fontSize: 15, color: '#fff', fontWeight: '600' },
+  pickerRow: { borderWidth: 1, borderColor: C.border, borderRadius: 12, padding: 12, marginTop: 8 },
+  pickerName: { color: C.text, fontSize: 15, fontWeight: '700' },
 });
 
 const mcp = StyleSheet.create({

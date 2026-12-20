@@ -123,13 +123,39 @@ exports.syncBalances = onRequest(
       try {
         const uid = await requireUser(req);
         const plaid = getPlaidClient(PLAID_CLIENT_ID.value(), PLAID_SECRET.value());
+        const { listAccountsFor, accountId: selectedAccountId, plaidAccountId: selectedPlaidAccountId } = req.body || {};
 
         const userRef = db.collection('users').doc(uid);
+        if (listAccountsFor) {
+          const itemSnap = await userRef.collection('plaidItems').doc(listAccountsFor).get();
+          if (!itemSnap.exists || !itemSnap.data()?.access_token) return res.status(404).json({ error: 'Linked bank connection not found' });
+          const accountResponse = await plaid.accountsBalanceGet({ access_token: itemSnap.data().access_token });
+          return res.json({ accounts: accountResponse.data.accounts.map(account => ({
+            id: account.account_id,
+            name: account.name,
+            mask: account.mask,
+            type: account.type,
+            subtype: account.subtype,
+          })) });
+        }
+
+        if (selectedAccountId || selectedPlaidAccountId) {
+          if (!selectedAccountId || !selectedPlaidAccountId) return res.status(400).json({ error: 'accountId and plaidAccountId are required' });
+          const itemRef = userRef.collection('plaidItems').doc(selectedAccountId);
+          const itemSnap = await itemRef.get();
+          if (!itemSnap.exists || !itemSnap.data()?.access_token) return res.status(404).json({ error: 'Linked bank connection not found' });
+          const accountResponse = await plaid.accountsBalanceGet({ access_token: itemSnap.data().access_token });
+          const belongsToItem = accountResponse.data.accounts.some(account => account.account_id === selectedPlaidAccountId);
+          if (!belongsToItem) return res.status(400).json({ error: 'Selected bank account does not belong to this Plaid connection' });
+          await itemRef.update({ plaidAccountId: selectedPlaidAccountId });
+        }
+
         const itemsSnap = await userRef.collection('plaidItems').get();
         if (itemsSnap.empty) return res.json({ synced: 0 });
 
         const liveBalances = {};
         const needsReconnect = [];
+        const needsSelection = [];
 
         for (const itemDoc of itemsSnap.docs) {
           const { access_token, accountId, plaidAccountId } = itemDoc.data();
@@ -148,10 +174,15 @@ exports.syncBalances = onRequest(
           const accounts = balRes.data.accounts;
           if (!accounts.length) continue;
 
-          // Match the exact account the user selected; fall back to first depository, then first account
-          const plaidAcc = (plaidAccountId && accounts.find(a => a.account_id === plaidAccountId))
-            || accounts.find(a => a.type === 'depository')
-            || accounts[0];
+          // Never guess when mapping a Plaid account to an app account. A guess
+          // can silently put a checking balance on a business/savings account.
+          const plaidAcc = plaidAccountId
+            ? accounts.find(a => a.account_id === plaidAccountId)
+            : accounts.length === 1 ? accounts[0] : null;
+          if (!plaidAcc) {
+            needsSelection.push(accountId);
+            continue;
+          }
 
           const balance = plaidAcc.balances.available ?? plaidAcc.balances.current ?? 0;
           liveBalances[accountId] = balance;
@@ -161,14 +192,20 @@ exports.syncBalances = onRequest(
         await userRef.collection('settings').doc('plaidBalances').set({
           balances: liveBalances,
           needsReconnect,
+          needsSelection,
           updatedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
 
-        res.json({ synced: Object.keys(liveBalances).length, needs_reconnect: needsReconnect });
+        res.json({ synced: Object.keys(liveBalances).length, needs_reconnect: needsReconnect, needs_selection: needsSelection });
       } catch (err) {
         if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
-        console.error('syncBalances error:', err.response?.data || err.message);
-        res.status(500).json({ error: 'Failed to sync balances' });
+        const plaidErr = err.response?.data;
+        console.error('syncBalances error:', plaidErr || err.message);
+        res.status(500).json({
+          error: plaidErr?.error_message || 'Failed to sync balances',
+          plaid_error_code: plaidErr?.error_code,
+          plaid_error_type: plaidErr?.error_type,
+        });
       }
     });
   }

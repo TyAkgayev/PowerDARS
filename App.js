@@ -1,5 +1,5 @@
-import React, { useEffect } from 'react';
-import { View, ActivityIndicator, StyleSheet, useWindowDimensions, Image } from 'react-native';
+import React, { useEffect, useState } from 'react';
+import { View, ActivityIndicator, StyleSheet, useWindowDimensions, Image, Text } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import { AppProvider, useApp } from './src/context/AppContext';
 import { AuthProvider, useAuth } from './src/context/AuthContext';
@@ -22,7 +22,9 @@ function MainApp() {
   const { currentScreen, setCurrentScreen, loading } = useApp();
   const { width } = useWindowDimensions();
   const isMobile = width < 768;
-  const { isOAuthReturn, completeOAuthReturn } = usePlaidLink();
+  const { isOAuthReturn, completeOAuthReturn, syncBalances } = usePlaidLink();
+  const [oauthHandoff, setOauthHandoff] = useState(isOAuthReturn);
+  const [oauthError, setOauthError] = useState('');
 
   useEffect(() => {
     listenForForegroundMessages();
@@ -30,15 +32,47 @@ function MainApp() {
 
   useEffect(() => {
     if (isOAuthReturn) {
-      completeOAuthReturn(() => {
-        // Clean up the oauth_state_id from the URL without reloading
-        if (typeof window !== 'undefined') {
-          window.history.replaceState({}, '', window.location.pathname);
+      completeOAuthReturn(async () => {
+        setOauthError('');
+        setCurrentScreen('accounts');
+        try {
+          await syncBalances();
+          setOauthHandoff(false);
+        } catch (error) {
+          setOauthError(error.message || 'Bank connected, but balances could not refresh.');
+        } finally {
+          if (typeof window !== 'undefined') window.history.replaceState({}, '', window.location.pathname);
         }
+      }, () => {
+        if (typeof window !== 'undefined') window.history.replaceState({}, '', window.location.pathname);
+        setOauthHandoff(false);
         setCurrentScreen('accounts');
       });
     }
   }, []);
+
+  if (oauthHandoff) {
+    return (
+      <View style={styles.oauthHandoff}>
+        <StatusBar style="dark" />
+        <Image source={require('./assets/logo.png')} style={styles.loadingLogo} resizeMode="contain" />
+        {oauthError ? (
+          <>
+            <Text style={styles.oauthTitle}>Bank sign-in returned</Text>
+            <Text style={styles.oauthMessage}>{oauthError}</Text>
+            <Text style={styles.oauthMessage}>You can return to Accounts and try refreshing again.</Text>
+            <Text onPress={() => setOauthHandoff(false)} style={styles.oauthAction}>Continue to Accounts</Text>
+          </>
+        ) : (
+          <>
+            <ActivityIndicator size="large" color="#4361EE" style={{ marginTop: 24 }} />
+            <Text style={styles.oauthTitle}>Finishing bank sign-in…</Text>
+            <Text style={styles.oauthMessage}>Keep PowerSync open while Plaid completes the handoff.</Text>
+          </>
+        )}
+      </View>
+    );
+  }
 
   if (loading) {
     return (
@@ -151,4 +185,8 @@ const styles = StyleSheet.create({
     backgroundColor: '#F0F4FF',
   },
   loadingLogo: { width: 240, height: 160 },
+  oauthHandoff: { flex: 1, backgroundColor: '#F0F4FF', alignItems: 'center', justifyContent: 'center', padding: 32 },
+  oauthTitle: { marginTop: 20, fontSize: 20, fontWeight: '700', color: '#1F2937', textAlign: 'center' },
+  oauthMessage: { marginTop: 10, fontSize: 15, color: '#6B7280', textAlign: 'center', lineHeight: 22 },
+  oauthAction: { marginTop: 22, fontSize: 16, fontWeight: '700', color: '#4361EE' },
 });

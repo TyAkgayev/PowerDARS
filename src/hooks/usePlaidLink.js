@@ -26,7 +26,7 @@ function getRedirectUri() {
   return uri.startsWith('https://') ? uri : null;
 }
 
-async function initPlaidLink({ accountId, onSuccess, receivedRedirectUri, updateMode = false }) {
+async function initPlaidLink({ accountId, onSuccess, onExit, receivedRedirectUri, updateMode = false }) {
   const redirectUri = getRedirectUri();
   const res = await authedFetch(FUNCTION_URLS.createLinkToken, {
     method: 'POST',
@@ -53,26 +53,36 @@ async function initPlaidLink({ accountId, onSuccess, receivedRedirectUri, update
     onSuccess: async (public_token, metadata) => {
       sessionStorage.removeItem(OAUTH_ACCOUNT_KEY);
       sessionStorage.removeItem(OAUTH_UPDATE_MODE_KEY);
-      if (updateMode) {
-        onSuccess?.(metadata);
-        return;
+      try {
+        if (updateMode) {
+          await onSuccess?.(metadata);
+          return;
+        }
+        // A new Link session may expose several accounts. Map automatically
+        // only when there is one unambiguous Plaid account.
+        const plaidAccountId = metadata?.accounts?.length === 1 ? metadata.accounts[0].id : null;
+        const ex = await authedFetch(FUNCTION_URLS.exchangePublicToken, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ public_token, accountId, plaidAccountId }),
+        });
+        if (!ex.ok) throw new Error('Token exchange failed');
+        await onSuccess?.(metadata);
+      } catch (error) {
+        console.error('Plaid handoff completion failed:', error);
+        onExit?.(error);
+        throw error;
       }
-      // Pass the specific Plaid account ID the user selected so sync can match exactly
-      const plaidAccountId = metadata?.accounts?.[0]?.id ?? null;
-      const ex = await authedFetch(FUNCTION_URLS.exchangePublicToken, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ public_token, accountId, plaidAccountId }),
-      });
-      if (!ex.ok) throw new Error('Token exchange failed');
-      onSuccess?.(metadata);
     },
     onExit: (err, metadata) => {
       if (err) {
         console.error('Plaid onExit error:', JSON.stringify(err));
         console.error('Plaid onExit metadata:', JSON.stringify(metadata));
-        alert(`Plaid error: ${err.error_code} — ${err.error_message}`);
+        alert(err.error_code
+          ? `Plaid error: ${err.error_code} — ${err.error_message}`
+          : (err.message || 'Bank sign-in could not be completed.'));
       }
+      onExit?.(err, metadata);
     },
   });
 
@@ -96,21 +106,25 @@ export function usePlaidLink() {
   }, []);
 
   // Call this on app load when isOAuthReturn is true
-  const completeOAuthReturn = useCallback(async (onSuccess) => {
+  const completeOAuthReturn = useCallback(async (onSuccess, onExit) => {
     try {
       const accountId = sessionStorage.getItem(OAUTH_ACCOUNT_KEY);
       if (!accountId) throw new Error('Missing accountId for OAuth return');
       const updateMode = sessionStorage.getItem(OAUTH_UPDATE_MODE_KEY) === 'true';
       const receivedRedirectUri = window.location.href;
-      await initPlaidLink({ accountId, onSuccess, receivedRedirectUri, updateMode });
+      await initPlaidLink({ accountId, onSuccess, onExit, receivedRedirectUri, updateMode });
     } catch (err) {
       console.error('OAuth return error:', err);
       alert('Bank linking could not complete. Please try again.');
+      onExit?.(err);
     }
   }, []);
 
-  const syncBalances = useCallback(async () => {
-    const res = await authedFetch(FUNCTION_URLS.syncBalances, { method: 'POST' });
+  const syncBalances = useCallback(async (request = {}) => {
+    const res = await authedFetch(FUNCTION_URLS.syncBalances, {
+      method: 'POST',
+      ...(Object.keys(request).length ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request) } : {}),
+    });
     const payload = await res.json().catch(() => ({}));
     if (!res.ok) {
       const error = new Error(payload.error || payload.detail || `Balance refresh failed (${res.status}).`);
